@@ -44,6 +44,11 @@ void main() {
     );
   });
 
+  test('EEPROM register writes use factory-mode UART frames', () {
+    final frame = JbdParameterCodec.writeRegister(0x24, 4200).toBytes();
+    expect(toHex(frame), 'DD 5A 24 02 10 68 FF 62 77');
+  });
+
   test('parses documented basic info response', () {
     final bytes = _hex(
       'DD 03 00 1B 17 00 00 00 02 D0 03 E8 00 00 20 78 00 00 00 00 00 00 10 48 03 0F 02 0B 76 0B 82 FB FF 77',

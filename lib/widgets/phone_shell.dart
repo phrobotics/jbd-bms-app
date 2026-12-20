@@ -11,8 +11,9 @@ class PhoneShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return ColoredBox(
-      color: const Color(0xFF07090B),
+      color: dark ? const Color(0xFF07090B) : const Color(0xFFE4EBE6),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final width = constraints.maxWidth > maxWidth

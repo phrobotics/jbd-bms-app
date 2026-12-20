@@ -97,7 +97,7 @@ class _HeaderCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        controller.deviceName ?? 'JBD BMS',
+                        controller.deviceName ?? 'PH B Pack',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       Text(controller.macAddress ?? '--'),
@@ -273,8 +273,11 @@ class _AlertsBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final normal = alerts.isEmpty;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Card(
-      color: normal ? const Color(0xFF14301F) : const Color(0xFF3A1515),
+      color: normal
+          ? (dark ? const Color(0xFF14301F) : const Color(0xFFD9F5E3))
+          : (dark ? const Color(0xFF3A1515) : const Color(0xFFF8D6D6)),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -289,8 +292,10 @@ class _AlertsBox extends StatelessWidget {
               normal ? 'Normal' : alerts.join('  •  '),
               style: TextStyle(
                 color: normal
-                    ? const Color(0xFF5DDB8A)
-                    : const Color(0xFFFF6B6B),
+                    ? (dark ? const Color(0xFF5DDB8A) : const Color(0xFF1B7A3A))
+                    : (dark
+                          ? const Color(0xFFFF6B6B)
+                          : const Color(0xFFB42318)),
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -436,7 +441,9 @@ class _Chip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFF1A2228),
+        color: Theme.of(context).brightness == Brightness.dark
+            ? const Color(0xFF1A2228)
+            : Theme.of(context).colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text('$label  $value'),

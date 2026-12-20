@@ -6,6 +6,7 @@ import '../protocol/jbd_checksum.dart';
 import '../protocol/jbd_constants.dart';
 import '../protocol/jbd_exception.dart';
 import '../protocol/jbd_frame.dart';
+import '../protocol/uart_debug_entry.dart';
 
 class JbdScanDevice {
   const JbdScanDevice({
@@ -33,6 +34,7 @@ class JbdBluetoothService {
   final _assembler = JbdFrameAssembler();
   final _responseController = StreamController<JbdResponse>.broadcast();
   final _logController = StreamController<String>.broadcast();
+  final _packetController = StreamController<UartDebugEntry>.broadcast();
 
   BluetoothDevice? _device;
   BluetoothCharacteristic? _writeCharacteristic;
@@ -47,6 +49,7 @@ class JbdBluetoothService {
 
   Stream<JbdResponse> get responses => _responseController.stream;
   Stream<String> get logs => _logController.stream;
+  Stream<UartDebugEntry> get packets => _packetController.stream;
   Stream<BluetoothAdapterState> get adapterState =>
       FlutterBluePlus.adapterState;
   Stream<bool> get isScanning => FlutterBluePlus.isScanning;
@@ -193,7 +196,9 @@ class JbdBluetoothService {
     _pendingCommand = request.command;
 
     final bytes = request.toBytes();
-    _log('TX ${toHex(bytes)}');
+    final txHex = toHex(bytes);
+    _log('TX $txHex');
+    _emitPacket(UartDebugEntry(label: 'TX', hex: txHex));
     final writeChar = _writeCharacteristic!;
     final withoutResponse =
         writeChar.properties.writeWithoutResponse &&
@@ -216,11 +221,17 @@ class JbdBluetoothService {
 
   void _onNotify(List<int> value) {
     if (value.isEmpty) return;
-    _log('RX ${toHex(value)}');
+    final rxHex = toHex(value);
+    _log('RX $rxHex');
     try {
       final frames = _assembler.add(value);
+      var errorStatus = _rawStatusIsError(value);
       for (final frame in frames) {
         _responseController.add(frame);
+        if (frame.status == JbdConstants.statusError) {
+          errorStatus = true;
+          _log('RX ERROR 0x80 ${frame.hex}');
+        }
         final pending = _pending;
         if (pending != null &&
             !pending.isCompleted &&
@@ -228,9 +239,30 @@ class JbdBluetoothService {
           pending.complete(frame);
         }
       }
+      _emitPacket(
+        UartDebugEntry(label: 'RX', hex: rxHex, errorStatus: errorStatus),
+      );
     } catch (error) {
       _log('Parse error: $error');
+      _emitPacket(UartDebugEntry(label: 'RX', hex: rxHex, errorStatus: true));
       _failPending(error);
+    }
+  }
+
+  bool _rawStatusIsError(List<int> value) {
+    return value.length >= 3 &&
+        value.first == JbdConstants.startByte &&
+        value[2] == JbdConstants.statusError;
+  }
+
+  void logStep(String message) {
+    _log(message);
+    _emitPacket(UartDebugEntry(label: 'STEP', hex: message));
+  }
+
+  void _emitPacket(UartDebugEntry entry) {
+    if (!_packetController.isClosed) {
+      _packetController.add(entry);
     }
   }
 
@@ -292,5 +324,6 @@ class JbdBluetoothService {
     await disconnect();
     await _responseController.close();
     await _logController.close();
+    await _packetController.close();
   }
 }

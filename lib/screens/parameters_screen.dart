@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../models/battery_chemistry.dart';
 import '../models/bms_parameters.dart';
+import '../protocol/uart_debug_entry.dart';
 import '../services/bms_controller.dart';
 
 class ParametersScreen extends StatefulWidget {
@@ -118,6 +119,8 @@ class _ParametersScreenState extends State<ParametersScreen> {
               ),
             const SizedBox(height: 16),
             _FactoryResetCard(controller: controller),
+            const SizedBox(height: 12),
+            _UartDebugLog(entries: controller.uartDebugLog),
           ],
         );
       },
@@ -550,6 +553,61 @@ class _FactoryResetCard extends StatelessWidget {
               ? 'BMS restored to factory defaults.'
               : (controller.lastError ?? 'Factory reset failed'),
         ),
+      ),
+    );
+  }
+}
+
+class _UartDebugLog extends StatelessWidget {
+  const _UartDebugLog({required this.entries});
+
+  final List<UartDebugEntry> entries;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: ExpansionTile(
+        tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+        childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+        title: const Text('UART Debug Log'),
+        subtitle: Text(
+          entries.isEmpty
+              ? 'Last TX/RX packets will appear here'
+              : '${entries.length} recent UART events',
+        ),
+        children: [
+          if (entries.isEmpty)
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text('No UART packets yet.'),
+            )
+          else
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final entry in entries)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        entry.line,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                          color: entry.errorStatus
+                              ? Theme.of(context).colorScheme.error
+                              : null,
+                          fontWeight: entry.errorStatus
+                              ? FontWeight.w700
+                              : FontWeight.w400,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
 import 'app.dart';
+import 'services/theme_controller.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const JbdBmsApp());
+  final themeController = ThemeController();
+  await themeController.load();
+  runApp(JbdBmsApp(themeController: themeController));
 }

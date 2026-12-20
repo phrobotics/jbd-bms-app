@@ -1,14 +1,22 @@
 import 'package:flutter/material.dart';
 
+import '../app_identity.dart';
 import '../protocol/jbd_constants.dart';
 import '../services/bluetooth_service.dart';
 import '../services/bms_controller.dart';
+import '../services/theme_controller.dart';
 import 'dashboard_screen.dart';
+import 'settings_screen.dart';
 
 class ScanScreen extends StatelessWidget {
-  const ScanScreen({super.key, required this.controller});
+  const ScanScreen({
+    super.key,
+    required this.controller,
+    required this.themeController,
+  });
 
   final BmsController controller;
+  final ThemeController themeController;
 
   @override
   Widget build(BuildContext context) {
@@ -17,7 +25,7 @@ class ScanScreen extends StatelessWidget {
       builder: (context, _) {
         return Scaffold(
           appBar: AppBar(
-            title: const Text('JBD BMS'),
+            title: const Text(AppIdentity.name),
             actions: [
               if (controller.scanning)
                 IconButton(
@@ -25,6 +33,18 @@ class ScanScreen extends StatelessWidget {
                   onPressed: controller.stopScan,
                   icon: const Icon(Icons.stop),
                 ),
+              IconButton(
+                tooltip: 'Settings',
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          SettingsScreen(themeController: themeController),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.settings),
+              ),
             ],
           ),
           body: Column(
@@ -104,7 +124,10 @@ class ScanScreen extends StatelessWidget {
     if (controller.isConnected) {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => DashboardScreen(controller: controller),
+          builder: (_) => DashboardScreen(
+            controller: controller,
+            themeController: themeController,
+          ),
         ),
       );
       await controller.disconnect();

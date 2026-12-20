@@ -12,6 +12,7 @@ import '../models/parameter_reset.dart';
 import '../protocol/jbd_constants.dart';
 import '../protocol/jbd_frame.dart';
 import '../protocol/jbd_parameters.dart';
+import '../protocol/uart_debug_entry.dart';
 import 'bluetooth_service.dart';
 import 'permission_service.dart';
 
@@ -27,6 +28,7 @@ class BmsController extends ChangeNotifier {
 
   final List<JbdScanDevice> devices = [];
   final List<String> logs = [];
+  final List<UartDebugEntry> uartDebugLog = [];
 
   BasicInfo? basicInfo;
   CellVoltages? cellVoltages;
@@ -48,6 +50,7 @@ class BmsController extends ChangeNotifier {
 
   StreamSubscription<List<JbdScanDevice>>? _scanSub;
   StreamSubscription<String>? _logSub;
+  StreamSubscription<UartDebugEntry>? _packetSub;
   Timer? _pollTimer;
   Future<void>? _refreshFuture;
   int _pollPauseCount = 0;
@@ -77,6 +80,13 @@ class BmsController extends ChangeNotifier {
       logs.insert(0, line);
       if (logs.length > 80) {
         logs.removeLast();
+      }
+      notifyListeners();
+    });
+    _packetSub ??= bluetooth.packets.listen((entry) {
+      uartDebugLog.add(entry);
+      while (uartDebugLog.where((item) => item.isPacket).length > 15) {
+        uartDebugLog.removeAt(0);
       }
       notifyListeners();
     });
@@ -388,9 +398,6 @@ class BmsController extends ChangeNotifier {
       if (factoryReset) {
         statusMessage = 'Factory reset failed';
       }
-      try {
-        await bluetooth.send(ParameterReset.exitFactorySaveRequest());
-      } catch (_) {}
     } finally {
       writingParameters = false;
       if (factoryReset) {
@@ -531,54 +538,69 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<void> _writeFactoryProfile(FactoryDefaultProfile profile) async {
-    final enter = await _sendWrite(ParameterReset.enterFactoryRequest());
-    if (!enter.isOk) {
-      throw Exception('Could not enter factory mode to write default settings');
-    }
+    Object? writeError;
+    StackTrace? writeStack;
 
+    bluetooth.logStep('STEP A Enter factory mode: write 0x00 payload 56 78');
     try {
-      var wroteWithFa = false;
-      try {
-        wroteWithFa = await _writeProfileViaFa(profile);
-      } catch (_) {
-        wroteWithFa = false;
+      final enter = await _sendWrite(ParameterReset.enterFactoryRequest());
+      _throwIfStatusError(enter, 'enter factory mode');
+      if (!enter.isOk) {
+        throw Exception(
+          'Could not enter factory mode to write default settings',
+        );
       }
-      if (!wroteWithFa) {
-        await _writeProfileViaRegisters(profile);
-      }
-    } finally {
-      final exit = await _sendWrite(ParameterReset.exitFactorySaveRequest());
-      if (!exit.isOk) {
-        throw Exception('Could not save factory default settings');
-      }
-    }
-  }
 
-  Future<bool> _writeProfileViaFa(FactoryDefaultProfile profile) async {
-    final ordered = profile.registers.keys.toList()..sort();
-    for (final address in ordered) {
-      final index = address - JbdConstants.eepromBase;
-      if (index < 0) continue;
-      final response = await _sendWrite(
-        JbdParameterCodec.writeFa(index, [profile.registers[address]!]),
-      );
-      if (!response.isOk) {
-        return false;
+      bluetooth.logStep('STEP B Write EEPROM parameters sequentially');
+      await _writeProfileViaRegisters(profile);
+    } catch (error, stack) {
+      writeError = error;
+      writeStack = stack;
+    } finally {
+      bluetooth.logStep('STEP C Exit factory mode: write 0x01 payload 28 28');
+      try {
+        final exit = await _sendWrite(ParameterReset.exitFactorySaveRequest());
+        _throwIfStatusError(exit, 'exit factory mode');
+        if (!exit.isOk) {
+          throw Exception('Could not save factory default settings');
+        }
+      } catch (error, stack) {
+        writeError ??= error;
+        writeStack ??= stack;
       }
     }
-    return true;
+
+    if (writeError != null) {
+      Error.throwWithStackTrace(writeError, writeStack ?? StackTrace.current);
+    }
   }
 
   Future<void> _writeProfileViaRegisters(FactoryDefaultProfile profile) async {
-    for (final entry in profile.registers.entries) {
+    final addresses = profile.registers.keys.toList()
+      ..sort((a, b) {
+        if (a == 0x2F) return -1;
+        if (b == 0x2F) return 1;
+        return a.compareTo(b);
+      });
+    for (final address in addresses) {
       final response = await _sendWrite(
-        JbdParameterCodec.writeRegister(entry.key, entry.value),
+        JbdParameterCodec.writeRegister(address, profile.registers[address]!),
+      );
+      _throwIfStatusError(
+        response,
+        'write register 0x${address.toRadixString(16)}',
       );
       if (!response.isOk) {
         throw Exception(
-          'Failed to write register 0x${entry.key.toRadixString(16)}',
+          'Failed to write register 0x${address.toRadixString(16)}',
         );
       }
+    }
+  }
+
+  void _throwIfStatusError(JbdResponse response, String action) {
+    if (response.status == JbdConstants.statusError) {
+      throw Exception('BMS returned error status 0x80 while trying to $action');
     }
   }
 
@@ -708,6 +730,7 @@ class BmsController extends ChangeNotifier {
     _pollTimer?.cancel();
     _scanSub?.cancel();
     _logSub?.cancel();
+    _packetSub?.cancel();
     bluetooth.dispose();
     super.dispose();
   }

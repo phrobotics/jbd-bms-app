@@ -9,15 +9,48 @@ import 'package:jbd_bms/screens/dashboard_screen.dart';
 import 'package:jbd_bms/screens/parameters_screen.dart';
 import 'package:jbd_bms/screens/realtime_screen.dart';
 import 'package:jbd_bms/services/bms_controller.dart';
+import 'package:jbd_bms/services/theme_controller.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('shows JBD BMS scan screen', (WidgetTester tester) async {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('shows PH B Pack scan screen', (WidgetTester tester) async {
     final controller = BmsController();
     await tester.pumpWidget(JbdBmsApp(controller: controller));
 
-    expect(find.text('JBD BMS'), findsOneWidget);
+    expect(find.text('PH B Pack'), findsOneWidget);
     expect(find.textContaining('9600 bps'), findsOneWidget);
     expect(find.text('Scan'), findsOneWidget);
+  });
+
+  testWidgets('settings dark mode switch is saved for the next launch', (
+    WidgetTester tester,
+  ) async {
+    final themeController = ThemeController();
+    await themeController.load();
+    await tester.pumpWidget(
+      JbdBmsApp(controller: BmsController(), themeController: themeController),
+    );
+
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Dark Mode'), findsOneWidget);
+    expect(themeController.isDarkMode, isTrue);
+
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(themeController.isDarkMode, isFalse);
+
+    final restored = ThemeController();
+    await restored.load();
+    expect(restored.isDarkMode, isFalse);
   });
 
   testWidgets('bottom tabs show realtime, parameters, and information', (
@@ -31,9 +64,15 @@ void main() {
       ..deviceName = 'JBD-TEST'
       ..macAddress = 'AA:BB:CC:DD:EE:FF'
       ..hardwareVersion = 'SP16S';
+    final themeController = ThemeController();
 
     await tester.pumpWidget(
-      MaterialApp(home: DashboardScreen(controller: controller)),
+      MaterialApp(
+        home: DashboardScreen(
+          controller: controller,
+          themeController: themeController,
+        ),
+      ),
     );
 
     expect(find.text('Real-Time'), findsOneWidget);
@@ -91,6 +130,19 @@ void main() {
 
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
+
+    final debugLog = find.text('UART Debug Log');
+    await tester.scrollUntilVisible(
+      debugLog,
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byType(ParametersScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(debugLog, findsOneWidget);
 
     await tester.tap(find.text('Information'));
     await tester.pumpAndSettle();

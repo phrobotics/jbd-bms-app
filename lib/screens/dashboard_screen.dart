@@ -1,14 +1,22 @@
 import 'package:flutter/material.dart';
 
+import '../app_identity.dart';
 import '../services/bms_controller.dart';
+import '../services/theme_controller.dart';
 import 'information_screen.dart';
 import 'parameters_screen.dart';
 import 'realtime_screen.dart';
+import 'settings_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key, required this.controller});
+  const DashboardScreen({
+    super.key,
+    required this.controller,
+    required this.themeController,
+  });
 
   final BmsController controller;
+  final ThemeController themeController;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -25,8 +33,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final info = widget.controller.basicInfo;
         return Scaffold(
           appBar: AppBar(
-            title: Text(widget.controller.deviceName ?? 'JBD BMS'),
+            title: const Text(AppIdentity.name),
             actions: [
+              IconButton(
+                tooltip: 'Settings',
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => SettingsScreen(
+                        themeController: widget.themeController,
+                      ),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.settings),
+              ),
               IconButton(
                 tooltip: 'Refresh',
                 onPressed: () async {

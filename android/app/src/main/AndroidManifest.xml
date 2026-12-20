@@ -26,7 +26,7 @@
         android:required="false" />
 
     <application
-        android:label="JBD BMS"
+        android:label="PH B Pack"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
