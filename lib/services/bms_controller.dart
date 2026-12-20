@@ -49,11 +49,14 @@ class BmsController extends ChangeNotifier {
   StreamSubscription<List<JbdScanDevice>>? _scanSub;
   StreamSubscription<String>? _logSub;
   Timer? _pollTimer;
+  Future<void>? _refreshFuture;
+  int _pollPauseCount = 0;
 
   bool get isConnected => bluetooth.isConnected;
+  bool get savingToBms => writingParameters || resetting;
 
   int get cellCount {
-    final configured = draftParameters?.cellCount ?? parameters?.cellCount ?? 0;
+    final configured = parameters?.cellCount ?? 0;
     if (configured > 0) return configured;
     return basicInfo?.cellCount ?? 0;
   }
@@ -148,6 +151,7 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
+    _pollPauseCount = 0;
     _pollTimer?.cancel();
     _pollTimer = null;
     polling = false;
@@ -164,7 +168,23 @@ class BmsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh() {
+    if (!isConnected || savingToBms || _pollPauseCount > 0) {
+      return Future<void>.value();
+    }
+    final inFlight = _refreshFuture;
+    if (inFlight != null) return inFlight;
+
+    final future = _refreshBody();
+    _refreshFuture = future;
+    return future.whenComplete(() {
+      if (identical(_refreshFuture, future)) {
+        _refreshFuture = null;
+      }
+    });
+  }
+
+  Future<void> _refreshBody() async {
     if (!isConnected) return;
     try {
       final infoResponse = await bluetooth.send(
@@ -188,6 +208,7 @@ class BmsController extends ChangeNotifier {
     loadingParameters = true;
     notifyListeners();
     try {
+      await _beginExclusiveUart();
       parameters = await _readParametersFromDevice();
       draftParameters = parameters;
       selectedChemistry = parameters!.inferredChemistry;
@@ -196,6 +217,7 @@ class BmsController extends ChangeNotifier {
       lastError = error.toString();
     } finally {
       loadingParameters = false;
+      _endExclusiveUart();
       notifyListeners();
     }
   }
@@ -233,21 +255,25 @@ class BmsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> writeChemistryProfile() async {
-    final current = parameters ?? draftParameters;
+  Future<bool> writeChemistryProfile([BatteryChemistry? chemistry]) async {
+    final target = chemistry ?? selectedChemistry;
+    final current = parameters;
     if (current == null) {
       lastError = 'Read parameters before applying a chemistry profile';
       notifyListeners();
       return false;
     }
     final profile = FactoryDefaultProfile.forPack(
-      chemistry: selectedChemistry,
+      chemistry: target,
       cellCount: current.cellCount > 0 ? current.cellCount : cellCount,
       current: current,
     );
     return _writeRegisters(
       profile.registers,
-      success: '${selectedChemistry.shortLabel} defaults written to the BMS.',
+      success: '${target.shortLabel} defaults written to the BMS.',
+      verify: (confirmed) =>
+          confirmed.inferredChemistry == target &&
+          confirmed.cellOverVoltageMv == profile.parameters.cellOverVoltageMv,
     );
   }
 
@@ -257,7 +283,7 @@ class BmsController extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    final current = parameters ?? draftParameters;
+    final current = parameters;
     if (current == null) {
       lastError = 'Read parameters before changing cell count';
       notifyListeners();
@@ -275,15 +301,11 @@ class BmsController extends ChangeNotifier {
       0x22: profile.registers[0x22]!,
       0x23: profile.registers[0x23]!,
     };
-    final ok = await _writeRegisters(
+    return _writeRegisters(
       registers,
       success: 'Cell count updated to ${count}S.',
+      verify: (confirmed) => confirmed.cellCount == count,
     );
-    if (ok) {
-      draftParameters = (draftParameters ?? current).copyWith(cellCount: count);
-      notifyListeners();
-    }
-    return ok;
   }
 
   Future<bool> writeDraftParameters() async {
@@ -293,45 +315,107 @@ class BmsController extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+    final registers = draft.toRegisterMap();
     return _writeRegisters(
-      draft.toRegisterMap(),
+      registers,
       success: 'Parameters written to the BMS.',
+      verify: (confirmed) => _confirmedRegistersMatch(confirmed, registers),
     );
   }
 
   Future<bool> _writeRegisters(
     Map<int, int> registers, {
     required String success,
+    required bool Function(BmsParameters confirmed) verify,
   }) async {
-    writingParameters = true;
-    lastError = null;
-    successMessage = null;
-    notifyListeners();
-    try {
-      await _writeFactoryProfile(
+    return _runExclusiveWrite(
+      success: success,
+      write: () => _writeFactoryProfile(
         FactoryDefaultProfile(
           chemistry: selectedChemistry,
           cellCount: registers[0x2F] ?? cellCount,
-          parameters: draftParameters ?? parameters!,
+          parameters: parameters ?? draftParameters!,
           registers: registers,
         ),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-      await readParameters();
-      await refresh();
+      ),
+      verify: verify,
+    );
+  }
+
+  Future<bool> _runExclusiveWrite({
+    required Future<void> Function() write,
+    required bool Function(BmsParameters confirmed) verify,
+    required String success,
+    bool factoryReset = false,
+  }) async {
+    final previousParameters = parameters;
+    final previousDraft = draftParameters;
+    final previousChemistry = selectedChemistry;
+
+    writingParameters = true;
+    if (factoryReset) {
+      resetting = true;
+      statusMessage = 'Restoring factory default settings...';
+    } else {
+      statusMessage = 'Writing to BMS...';
+    }
+    lastError = null;
+    successMessage = null;
+    notifyListeners();
+
+    var succeeded = false;
+    try {
+      await _beginExclusiveUart();
+      await write();
+      await Future<void>.delayed(JbdConstants.writeSettle);
+      final confirmed = await _readParametersFromDevice();
+      if (!verify(confirmed)) {
+        throw Exception(
+          'Parameters were re-read, but they do not match the values written to the BMS',
+        );
+      }
+      parameters = confirmed;
+      draftParameters = confirmed;
+      selectedChemistry = confirmed.inferredChemistry;
       successMessage = success;
-      writingParameters = false;
-      notifyListeners();
-      return true;
+      statusMessage = success;
+      succeeded = true;
     } catch (error) {
+      parameters = previousParameters;
+      draftParameters = previousDraft;
+      selectedChemistry = previousChemistry;
       lastError = error.toString();
-      writingParameters = false;
-      notifyListeners();
+      if (factoryReset) {
+        statusMessage = 'Factory reset failed';
+      }
       try {
         await bluetooth.send(ParameterReset.exitFactorySaveRequest());
       } catch (_) {}
-      return false;
+    } finally {
+      writingParameters = false;
+      if (factoryReset) {
+        resetting = false;
+      }
+      _endExclusiveUart();
+      notifyListeners();
     }
+    if (succeeded) {
+      await refresh();
+    }
+    return succeeded;
+  }
+
+  bool _confirmedRegistersMatch(
+    BmsParameters confirmed,
+    Map<int, int> registers,
+  ) {
+    final actual = confirmed.toRegisterMap();
+    for (final entry in registers.entries) {
+      final value = actual[entry.key];
+      if (value == null) continue;
+      if (value != entry.value) return false;
+    }
+    return true;
   }
 
   String _decodeAscii(List<int> data) {
@@ -374,66 +458,46 @@ class BmsController extends ChangeNotifier {
   /// JBD UART V4 has no native restore-defaults opcode, so this writes the
   /// LFP/NMC profile for the current cell count, then re-reads parameters.
   Future<bool> factoryReset() async {
-    resetting = true;
-    lastError = null;
-    successMessage = null;
-    statusMessage = 'Restoring factory default settings...';
-    notifyListeners();
-
-    try {
-      parameters ??= await _readParametersFromDevice();
-      final current = parameters!;
-      final cells = current.cellCount > 0 ? current.cellCount : cellCount;
-      if (cells < 1) {
-        throw Exception(
-          'Cell count is unknown; cannot build a default profile',
-        );
-      }
-
-      var restored = false;
-      if (JbdConstants.supportsNativeFactoryReset) {
-        restored = await _tryNativeFactoryReset();
-      }
-
-      if (!restored) {
-        final profile = FactoryDefaultProfile.forPack(
-          chemistry: selectedChemistry,
-          cellCount: cells,
-          current: current,
-        );
-        await _writeFactoryProfile(profile);
-      }
-
-      await Future<void>.delayed(const Duration(milliseconds: 600));
-      parameters = await _readParametersFromDevice();
-      await refresh();
-
-      final expected = FactoryDefaultProfile.forPack(
-        chemistry: selectedChemistry,
-        cellCount: parameters!.cellCount,
-        current: parameters!,
-      );
-      if (!parameters!.matchesFactoryProfile(expected.parameters)) {
-        throw Exception(
-          'Parameters were re-read, but they do not match the factory profile',
-        );
-      }
-
-      successMessage = 'BMS restored to factory defaults.';
-      statusMessage = successMessage;
-      resetting = false;
+    final current = parameters;
+    if (current == null) {
+      lastError = 'Read parameters before restoring factory defaults';
       notifyListeners();
-      return true;
-    } catch (error) {
-      lastError = error.toString();
-      statusMessage = 'Factory reset failed';
-      resetting = false;
-      notifyListeners();
-      try {
-        await bluetooth.send(ParameterReset.exitFactorySaveRequest());
-      } catch (_) {}
       return false;
     }
+    final cells = current.cellCount > 0 ? current.cellCount : cellCount;
+    if (cells < 1) {
+      lastError = 'Cell count is unknown; cannot build a default profile';
+      notifyListeners();
+      return false;
+    }
+
+    final chemistry = selectedChemistry;
+    return _runExclusiveWrite(
+      factoryReset: true,
+      success: 'BMS restored to factory defaults.',
+      write: () async {
+        var restored = false;
+        if (JbdConstants.supportsNativeFactoryReset) {
+          restored = await _tryNativeFactoryReset();
+        }
+        if (!restored) {
+          final profile = FactoryDefaultProfile.forPack(
+            chemistry: chemistry,
+            cellCount: cells,
+            current: current,
+          );
+          await _writeFactoryProfile(profile);
+        }
+      },
+      verify: (confirmed) {
+        final expected = FactoryDefaultProfile.forPack(
+          chemistry: chemistry,
+          cellCount: confirmed.cellCount,
+          current: confirmed,
+        );
+        return confirmed.matchesFactoryProfile(expected.parameters);
+      },
+    );
   }
 
   Future<ParameterResetResult> clearProtectionAndHistory() async {
@@ -467,7 +531,7 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<void> _writeFactoryProfile(FactoryDefaultProfile profile) async {
-    final enter = await bluetooth.send(ParameterReset.enterFactoryRequest());
+    final enter = await _sendWrite(ParameterReset.enterFactoryRequest());
     if (!enter.isOk) {
       throw Exception('Could not enter factory mode to write default settings');
     }
@@ -483,9 +547,7 @@ class BmsController extends ChangeNotifier {
         await _writeProfileViaRegisters(profile);
       }
     } finally {
-      final exit = await bluetooth.send(
-        ParameterReset.exitFactorySaveRequest(),
-      );
+      final exit = await _sendWrite(ParameterReset.exitFactorySaveRequest());
       if (!exit.isOk) {
         throw Exception('Could not save factory default settings');
       }
@@ -497,7 +559,7 @@ class BmsController extends ChangeNotifier {
     for (final address in ordered) {
       final index = address - JbdConstants.eepromBase;
       if (index < 0) continue;
-      final response = await bluetooth.send(
+      final response = await _sendWrite(
         JbdParameterCodec.writeFa(index, [profile.registers[address]!]),
       );
       if (!response.isOk) {
@@ -509,7 +571,7 @@ class BmsController extends ChangeNotifier {
 
   Future<void> _writeProfileViaRegisters(FactoryDefaultProfile profile) async {
     for (final entry in profile.registers.entries) {
-      final response = await bluetooth.send(
+      final response = await _sendWrite(
         JbdParameterCodec.writeRegister(entry.key, entry.value),
       );
       if (!response.isOk) {
@@ -518,6 +580,12 @@ class BmsController extends ChangeNotifier {
         );
       }
     }
+  }
+
+  Future<JbdResponse> _sendWrite(JbdRequest request) async {
+    final response = await bluetooth.send(request);
+    await Future<void>.delayed(JbdConstants.writeGap);
+    return response;
   }
 
   Future<BmsParameters> _readParametersFromDevice() async {
@@ -595,11 +663,36 @@ class BmsController extends ChangeNotifier {
     return result;
   }
 
+  Future<void> _beginExclusiveUart() async {
+    _pollPauseCount++;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    polling = false;
+    final inFlight = _refreshFuture;
+    if (inFlight != null) {
+      try {
+        await inFlight;
+      } catch (_) {}
+    }
+    await bluetooth.waitUntilIdle();
+  }
+
+  void _endExclusiveUart() {
+    if (_pollPauseCount > 0) {
+      _pollPauseCount--;
+    }
+    if (_pollPauseCount == 0 && isConnected) {
+      _startPolling();
+    }
+  }
+
   void _startPolling() {
+    if (_pollPauseCount > 0 || !isConnected) return;
     _pollTimer?.cancel();
     polling = true;
     _pollTimer = Timer.periodic(JbdConstants.pollInterval, (_) {
-      if (!resetting &&
+      if (_pollPauseCount == 0 &&
+          !resetting &&
           !loadingParameters &&
           !writingParameters &&
           isConnected) {

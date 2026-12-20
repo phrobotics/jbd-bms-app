@@ -44,11 +44,27 @@ class _ParametersScreenState extends State<ParametersScreen> {
                   ),
                 ),
               ),
+            if (controller.savingToBms)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    SizedBox(width: 8),
+                    Text('Writing to BMS...'),
+                  ],
+                ),
+              ),
             Row(
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: controller.loadingParameters
+                    onPressed:
+                        controller.loadingParameters || controller.savingToBms
                         ? null
                         : controller.readParameters,
                     icon: const Icon(Icons.download),
@@ -58,7 +74,10 @@ class _ParametersScreenState extends State<ParametersScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: controller.writingParameters || params == null
+                    onPressed:
+                        controller.savingToBms ||
+                            controller.loadingParameters ||
+                            params == null
                         ? null
                         : () => _confirmWrite(context),
                     icon: const Icon(Icons.upload),
@@ -133,8 +152,7 @@ class _ParametersScreenState extends State<ParametersScreen> {
       },
     );
     if (confirmed != true) return;
-    controller.setChemistry(chemistry);
-    final ok = await controller.writeChemistryProfile();
+    final ok = await controller.writeChemistryProfile(chemistry);
     if (!context.mounted) return;
     _toast(
       context,
@@ -249,7 +267,7 @@ class _ChemistryCard extends StatelessWidget {
                   ),
               ],
               selected: {controller.selectedChemistry},
-              onSelectionChanged: controller.writingParameters
+              onSelectionChanged: controller.savingToBms
                   ? null
                   : (value) => onChanged(value.first),
             ),
@@ -281,12 +299,13 @@ class _CellCountCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             DropdownButtonFormField<int>(
+              key: ValueKey(current),
               initialValue: current,
               items: [
                 for (var count = 4; count <= 24; count++)
                   DropdownMenuItem(value: count, child: Text('${count}S')),
               ],
-              onChanged: controller.writingParameters
+              onChanged: controller.savingToBms
                   ? null
                   : (value) {
                       if (value != null) onChanged(value);
@@ -474,7 +493,7 @@ class _FactoryResetCard extends StatelessWidget {
                 disabledBackgroundColor: const Color(0xFF7F1D1D),
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
-              onPressed: controller.resetting || controller.parameters == null
+              onPressed: controller.savingToBms || controller.parameters == null
                   ? null
                   : () => _confirmFactoryReset(context),
               child: Text(

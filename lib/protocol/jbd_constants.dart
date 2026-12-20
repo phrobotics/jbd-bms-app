@@ -60,4 +60,6 @@ class JbdConstants {
 
   static const Duration responseTimeout = Duration(seconds: 3);
   static const Duration pollInterval = Duration(seconds: 2);
+  static const Duration writeGap = Duration(milliseconds: 120);
+  static const Duration writeSettle = Duration(milliseconds: 400);
 }

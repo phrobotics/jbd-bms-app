@@ -41,7 +41,9 @@ class JbdBluetoothService {
   StreamSubscription<BluetoothConnectionState>? _connectionSub;
   Completer<JbdResponse>? _pending;
   int? _pendingCommand;
-  bool _busy = false;
+  Future<void> _uartQueue = Future<void>.value();
+  int _queuedTransactions = 0;
+  int _session = 0;
 
   Stream<JbdResponse> get responses => _responseController.stream;
   Stream<String> get logs => _logController.stream;
@@ -51,6 +53,14 @@ class JbdBluetoothService {
 
   bool get isConnected => _device?.isConnected ?? false;
   BluetoothDevice? get connectedDevice => _device;
+  bool get transactionInProgress => _queuedTransactions > 0;
+
+  /// Completes when every queued UART transaction has finished.
+  Future<void> waitUntilIdle() async {
+    while (_queuedTransactions > 0) {
+      await _uartQueue;
+    }
+  }
 
   Stream<List<JbdScanDevice>> scan({
     Duration timeout = const Duration(seconds: 12),
@@ -120,6 +130,7 @@ class JbdBluetoothService {
   }
 
   Future<void> disconnect() async {
+    _session++;
     _failPending(JbdTimeoutException('Disconnected'));
     await _notifySub?.cancel();
     await _connectionSub?.cancel();
@@ -146,16 +157,12 @@ class JbdBluetoothService {
     JbdRequest request, {
     Duration timeout = JbdConstants.responseTimeout,
     bool retryOnTimeout = true,
-  }) async {
-    if (!isConnected || _writeCharacteristic == null) {
-      throw JbdProtocolException('Not connected to a BMS');
-    }
-    if (_busy) {
-      throw JbdProtocolException('Another UART transaction is in progress');
-    }
-
-    _busy = true;
-    try {
+  }) {
+    final session = _session;
+    return _enqueue(() async {
+      if (session != _session || !isConnected || _writeCharacteristic == null) {
+        throw JbdProtocolException('Not connected to a BMS');
+      }
       try {
         return await _transact(request, timeout);
       } on JbdTimeoutException {
@@ -164,9 +171,20 @@ class JbdBluetoothService {
         _log('No reply, retrying ${request.hex}');
         return await _transact(request, timeout);
       }
-    } finally {
-      _busy = false;
-    }
+    });
+  }
+
+  Future<T> _enqueue<T>(Future<T> Function() action) {
+    final previous = _uartQueue;
+    final done = Completer<void>();
+    _uartQueue = done.future;
+    _queuedTransactions++;
+    return previous.then((_) => action()).whenComplete(() {
+      _queuedTransactions--;
+      if (!done.isCompleted) {
+        done.complete();
+      }
+    });
   }
 
   Future<JbdResponse> _transact(JbdRequest request, Duration timeout) async {
