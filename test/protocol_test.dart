@@ -1,0 +1,160 @@
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:jbd_bms/models/basic_info.dart';
+import 'package:jbd_bms/models/battery_chemistry.dart';
+import 'package:jbd_bms/models/bms_parameters.dart';
+import 'package:jbd_bms/models/cell_voltages.dart';
+import 'package:jbd_bms/models/factory_defaults.dart';
+import 'package:jbd_bms/models/mos_control.dart';
+import 'package:jbd_bms/models/parameter_reset.dart';
+import 'package:jbd_bms/protocol/jbd_checksum.dart';
+import 'package:jbd_bms/protocol/jbd_constants.dart';
+import 'package:jbd_bms/protocol/jbd_frame.dart';
+import 'package:jbd_bms/protocol/jbd_parameters.dart';
+
+void main() {
+  test('UART baud rate is 9600', () {
+    expect(JbdConstants.uartBaudRate, 9600);
+  });
+
+  test('read basic info frame matches documented checksum', () {
+    final frame = JbdRequest.read(JbdConstants.cmdBasicInfo).toBytes();
+    expect(toHex(frame), 'DD A5 03 00 FF FD 77');
+  });
+
+  test('read cell voltage frame matches documented checksum', () {
+    final frame = JbdRequest.read(JbdConstants.cmdCellVoltages).toBytes();
+    expect(toHex(frame), 'DD A5 04 00 FF FC 77');
+  });
+
+  test('MOS close-discharge frame matches documented example', () {
+    final frame = MosControl.request(MosControlAction.closeDischarge).toBytes();
+    expect(toHex(frame), 'DD 5A E1 02 00 02 FF 1B 77');
+  });
+
+  test('factory enter and exit-save frames use 0xDD/0x77', () {
+    expect(
+      toHex(ParameterReset.enterFactoryRequest().toBytes()),
+      'DD 5A 00 02 56 78 FF 30 77',
+    );
+    expect(
+      toHex(ParameterReset.exitFactorySaveRequest().toBytes()),
+      'DD 5A 01 02 28 28 FF AD 77',
+    );
+  });
+
+  test('parses documented basic info response', () {
+    final bytes = _hex(
+      'DD 03 00 1B 17 00 00 00 02 D0 03 E8 00 00 20 78 00 00 00 00 00 00 10 48 03 0F 02 0B 76 0B 82 FB FF 77',
+    );
+    final response = JbdResponse.parse(bytes);
+    final info = BasicInfo.fromResponse(response);
+
+    expect(info.packVoltageV, closeTo(58.88, 0.001));
+    expect(info.currentA, 0);
+    expect(info.residualCapacityAh, closeTo(7.2, 0.001));
+    expect(info.nominalCapacityAh, closeTo(10.0, 0.001));
+    expect(info.socPercent, 72);
+    expect(info.chargeMosOn, isTrue);
+    expect(info.dischargeMosOn, isTrue);
+    expect(info.cellCount, 15);
+    expect(info.temperaturesC, hasLength(2));
+    expect(info.temperaturesC[0], closeTo(20.3, 0.05));
+    expect(info.manufactureDate, DateTime(2016, 3, 24));
+  });
+
+  test('parses cell voltages and reassembles split BLE chunks', () {
+    final bytes = _hex(
+      'DD 04 00 1E 0F 66 0F 63 0F 63 0F 64 0F 3E 0F 63 0F 37 0F 5B 0F 65 0F 3B 0F 63 0F 63 0F 3C 0F 66 0F 3D F9 F9 77',
+    );
+    final assembler = JbdFrameAssembler();
+    expect(assembler.add(bytes.sublist(0, 10)), isEmpty);
+    final frames = assembler.add(bytes.sublist(10));
+    expect(frames, hasLength(1));
+
+    final cells = CellVoltages.fromResponse(frames.single);
+    expect(cells.cellCount, 15);
+    expect(cells.millivolts.first, 0x0F66);
+    expect(cells.millivolts.last, 0x0F3D);
+  });
+
+  test('JBD UART V4 has no native restore-defaults opcode', () {
+    expect(JbdConstants.supportsNativeFactoryReset, isFalse);
+  });
+
+  test('LFP and NMC factory profiles scale pack limits by cell count', () {
+    final current = BmsParameters.fromRegisterMap(_sampleRegisters());
+    final lfp = FactoryDefaultProfile.forPack(
+      chemistry: BatteryChemistry.lfp,
+      cellCount: 16,
+      current: current,
+    );
+    final nmc = FactoryDefaultProfile.forPack(
+      chemistry: BatteryChemistry.nmc,
+      cellCount: 16,
+      current: current,
+    );
+
+    expect(lfp.parameters.cellOverVoltageMv, 3650);
+    expect(lfp.parameters.cellUnderVoltageMv, 2500);
+    expect(lfp.parameters.packOverVoltageV, closeTo(58.40, 0.001));
+    expect(nmc.parameters.cellOverVoltageMv, 4200);
+    expect(nmc.parameters.cellUnderVoltageMv, 2800);
+    expect(nmc.parameters.packOverVoltageV, closeTo(67.20, 0.001));
+    expect(lfp.parameters.designCapacityAh, current.designCapacityAh);
+    expect(lfp.registers[0x24], 3650);
+  });
+
+  test('0xFA parameter read request encodes start index and count', () {
+    final frame = JbdParameterCodec.readFa(20, 4).toBytes();
+    expect(frame[0], 0xDD);
+    expect(frame[1], 0xA5);
+    expect(frame[2], 0xFA);
+    expect(frame[3], 0x03);
+    expect(frame.sublist(4, 7), [0x00, 0x14, 0x04]);
+    expect(frame.last, 0x77);
+  });
+}
+
+Map<int, int> _sampleRegisters() {
+  return {
+    0x10: 10000,
+    0x11: 10000,
+    0x12: 4200,
+    0x13: 3000,
+    0x18: 3281,
+    0x19: 3231,
+    0x1A: 2731,
+    0x1B: 2781,
+    0x1C: 3431,
+    0x1D: 3331,
+    0x1E: 2531,
+    0x1F: 2631,
+    0x20: 6720,
+    0x21: 6640,
+    0x22: 4480,
+    0x23: 4800,
+    0x24: 4200,
+    0x25: 4100,
+    0x26: 2800,
+    0x27: 3000,
+    0x28: 3000,
+    0x29: 0x10000 - 3000,
+    0x2A: 4000,
+    0x2B: 30,
+    0x2C: 10,
+    0x2D: 0x0004,
+    0x2E: 0x0003,
+    0x2F: 16,
+    0x36: 4300,
+    0x37: 2500,
+  };
+}
+
+Uint8List _hex(String value) {
+  final parts = value.split(RegExp(r'\s+'));
+  return Uint8List.fromList(
+    parts.map((part) => int.parse(part, radix: 16)).toList(),
+  );
+}

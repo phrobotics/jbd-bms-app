@@ -1,0 +1,621 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../models/basic_info.dart';
+import '../models/battery_chemistry.dart';
+import '../models/bms_parameters.dart';
+import '../models/cell_voltages.dart';
+import '../models/factory_defaults.dart';
+import '../models/mos_control.dart';
+import '../models/parameter_reset.dart';
+import '../protocol/jbd_constants.dart';
+import '../protocol/jbd_frame.dart';
+import '../protocol/jbd_parameters.dart';
+import 'bluetooth_service.dart';
+import 'permission_service.dart';
+
+class BmsController extends ChangeNotifier {
+  BmsController({
+    JbdBluetoothService? bluetooth,
+    PermissionService? permissions,
+  }) : bluetooth = bluetooth ?? JbdBluetoothService(),
+       permissions = permissions ?? PermissionService();
+
+  final JbdBluetoothService bluetooth;
+  final PermissionService permissions;
+
+  final List<JbdScanDevice> devices = [];
+  final List<String> logs = [];
+
+  BasicInfo? basicInfo;
+  CellVoltages? cellVoltages;
+  BmsParameters? parameters;
+  BmsParameters? draftParameters;
+  BatteryChemistry selectedChemistry = BatteryChemistry.lfp;
+  String? hardwareVersion;
+  String? deviceName;
+  String? macAddress;
+  String? lastError;
+  String? statusMessage;
+  String? successMessage;
+  bool scanning = false;
+  bool connecting = false;
+  bool polling = false;
+  bool resetting = false;
+  bool loadingParameters = false;
+  bool writingParameters = false;
+
+  StreamSubscription<List<JbdScanDevice>>? _scanSub;
+  StreamSubscription<String>? _logSub;
+  Timer? _pollTimer;
+
+  bool get isConnected => bluetooth.isConnected;
+
+  int get cellCount {
+    final configured = draftParameters?.cellCount ?? parameters?.cellCount ?? 0;
+    if (configured > 0) return configured;
+    return basicInfo?.cellCount ?? 0;
+  }
+
+  CellVoltages? get visibleCells {
+    final cells = cellVoltages;
+    if (cells == null) return null;
+    return cells.limitedTo(cellCount);
+  }
+
+  String get modelId =>
+      (hardwareVersion != null && hardwareVersion!.trim().isNotEmpty)
+      ? hardwareVersion!.trim()
+      : 'JBD UART V4';
+
+  Future<void> initialize() async {
+    _logSub ??= bluetooth.logs.listen((line) {
+      logs.insert(0, line);
+      if (logs.length > 80) {
+        logs.removeLast();
+      }
+      notifyListeners();
+    });
+  }
+
+  Future<bool> startScan() async {
+    lastError = null;
+    final permission = await permissions.ensureBluetoothPermissions();
+    if (!permission.granted) {
+      lastError = permission.permanentlyDenied
+          ? 'Bluetooth and location permissions are permanently denied. Open system settings to continue.'
+          : 'Bluetooth and location permissions are required to scan for a JBD BMS.';
+      notifyListeners();
+      return false;
+    }
+
+    scanning = true;
+    devices.clear();
+    statusMessage = 'Scanning for JBD BMS modules...';
+    notifyListeners();
+
+    await _scanSub?.cancel();
+    _scanSub = bluetooth.scan().listen((results) {
+      devices
+        ..clear()
+        ..addAll(results);
+      notifyListeners();
+    });
+
+    Future<void>.delayed(const Duration(seconds: 12), () {
+      if (scanning) {
+        scanning = false;
+        statusMessage = devices.isEmpty
+            ? 'No Bluetooth devices found'
+            : 'Scan complete';
+        notifyListeners();
+      }
+    });
+    return true;
+  }
+
+  Future<void> stopScan() async {
+    await bluetooth.stopScan();
+    scanning = false;
+    notifyListeners();
+  }
+
+  Future<void> connect(JbdScanDevice scanDevice) async {
+    connecting = true;
+    lastError = null;
+    statusMessage = 'Connecting to ${scanDevice.name}...';
+    notifyListeners();
+
+    try {
+      await stopScan();
+      await bluetooth.connect(scanDevice.device);
+      deviceName = scanDevice.name;
+      macAddress = scanDevice.id;
+      await refresh();
+      await readHardwareVersion();
+      await readParameters();
+      _startPolling();
+      statusMessage = 'Connected to ${scanDevice.name}';
+    } catch (error) {
+      lastError = error.toString();
+      statusMessage = 'Connection failed';
+      await bluetooth.disconnect();
+    } finally {
+      connecting = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> disconnect() async {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    polling = false;
+    await bluetooth.disconnect();
+    basicInfo = null;
+    cellVoltages = null;
+    parameters = null;
+    draftParameters = null;
+    hardwareVersion = null;
+    deviceName = null;
+    macAddress = null;
+    successMessage = null;
+    statusMessage = 'Disconnected';
+    notifyListeners();
+  }
+
+  Future<void> refresh() async {
+    if (!isConnected) return;
+    try {
+      final infoResponse = await bluetooth.send(
+        JbdRequest.read(JbdConstants.cmdBasicInfo),
+      );
+      basicInfo = BasicInfo.fromResponse(infoResponse);
+
+      final cellResponse = await bluetooth.send(
+        JbdRequest.read(JbdConstants.cmdCellVoltages),
+      );
+      cellVoltages = CellVoltages.fromResponse(cellResponse);
+      lastError = null;
+    } catch (error) {
+      lastError = error.toString();
+    }
+    notifyListeners();
+  }
+
+  Future<void> readParameters() async {
+    if (!isConnected) return;
+    loadingParameters = true;
+    notifyListeners();
+    try {
+      parameters = await _readParametersFromDevice();
+      draftParameters = parameters;
+      selectedChemistry = parameters!.inferredChemistry;
+      lastError = null;
+    } catch (error) {
+      lastError = error.toString();
+    } finally {
+      loadingParameters = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> readHardwareVersion() async {
+    if (!isConnected) return;
+    try {
+      final response = await bluetooth.send(
+        JbdRequest.read(JbdConstants.cmdHardwareVersion),
+      );
+      if (response.isOk && response.data.isNotEmpty) {
+        hardwareVersion = _decodeAscii(response.data);
+      }
+    } catch (_) {
+      hardwareVersion ??= modelId;
+    }
+    notifyListeners();
+  }
+
+  void setChemistry(BatteryChemistry chemistry) {
+    selectedChemistry = chemistry;
+    final current = draftParameters ?? parameters;
+    if (current != null) {
+      draftParameters = FactoryDefaultProfile.forPack(
+        chemistry: chemistry,
+        cellCount: current.cellCount > 0 ? current.cellCount : cellCount,
+        current: current,
+      ).parameters;
+    }
+    notifyListeners();
+  }
+
+  void updateDraft(BmsParameters draft) {
+    draftParameters = draft;
+    notifyListeners();
+  }
+
+  Future<bool> writeChemistryProfile() async {
+    final current = parameters ?? draftParameters;
+    if (current == null) {
+      lastError = 'Read parameters before applying a chemistry profile';
+      notifyListeners();
+      return false;
+    }
+    final profile = FactoryDefaultProfile.forPack(
+      chemistry: selectedChemistry,
+      cellCount: current.cellCount > 0 ? current.cellCount : cellCount,
+      current: current,
+    );
+    return _writeRegisters(
+      profile.registers,
+      success: '${selectedChemistry.shortLabel} defaults written to the BMS.',
+    );
+  }
+
+  Future<bool> writeCellCount(int count) async {
+    if (count < 4 || count > 24) {
+      lastError = 'Cell count must be between 4S and 24S';
+      notifyListeners();
+      return false;
+    }
+    final current = parameters ?? draftParameters;
+    if (current == null) {
+      lastError = 'Read parameters before changing cell count';
+      notifyListeners();
+      return false;
+    }
+    final profile = FactoryDefaultProfile.forPack(
+      chemistry: selectedChemistry,
+      cellCount: count,
+      current: current.copyWith(cellCount: count),
+    );
+    final registers = <int, int>{
+      0x2F: count,
+      0x20: profile.registers[0x20]!,
+      0x21: profile.registers[0x21]!,
+      0x22: profile.registers[0x22]!,
+      0x23: profile.registers[0x23]!,
+    };
+    final ok = await _writeRegisters(
+      registers,
+      success: 'Cell count updated to ${count}S.',
+    );
+    if (ok) {
+      draftParameters = (draftParameters ?? current).copyWith(cellCount: count);
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  Future<bool> writeDraftParameters() async {
+    final draft = draftParameters;
+    if (draft == null) {
+      lastError = 'No parameter values to write';
+      notifyListeners();
+      return false;
+    }
+    return _writeRegisters(
+      draft.toRegisterMap(),
+      success: 'Parameters written to the BMS.',
+    );
+  }
+
+  Future<bool> _writeRegisters(
+    Map<int, int> registers, {
+    required String success,
+  }) async {
+    writingParameters = true;
+    lastError = null;
+    successMessage = null;
+    notifyListeners();
+    try {
+      await _writeFactoryProfile(
+        FactoryDefaultProfile(
+          chemistry: selectedChemistry,
+          cellCount: registers[0x2F] ?? cellCount,
+          parameters: draftParameters ?? parameters!,
+          registers: registers,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await readParameters();
+      await refresh();
+      successMessage = success;
+      writingParameters = false;
+      notifyListeners();
+      return true;
+    } catch (error) {
+      lastError = error.toString();
+      writingParameters = false;
+      notifyListeners();
+      try {
+        await bluetooth.send(ParameterReset.exitFactorySaveRequest());
+      } catch (_) {}
+      return false;
+    }
+  }
+
+  String _decodeAscii(List<int> data) {
+    var bytes = data;
+    if (bytes.isNotEmpty && bytes.first == bytes.length - 1) {
+      bytes = bytes.sublist(1);
+    }
+    return String.fromCharCodes(
+      bytes.where((value) => value >= 32 && value < 127),
+    ).trim();
+  }
+
+  Future<void> setMos({
+    required bool chargeOn,
+    required bool dischargeOn,
+  }) async {
+    final action = MosControlAction.fromDesiredState(
+      chargeOn: chargeOn,
+      dischargeOn: dischargeOn,
+    );
+    statusMessage = action.label;
+    notifyListeners();
+    try {
+      final response = await bluetooth.send(MosControl.request(action));
+      final result = MosControl.fromResponse(response, action);
+      if (!result.success) {
+        throw Exception(
+          'MOS command failed with status 0x${result.status.toRadixString(16)}',
+        );
+      }
+      await refresh();
+    } catch (error) {
+      lastError = error.toString();
+      notifyListeners();
+    }
+  }
+
+  /// Restore company default protection settings.
+  ///
+  /// JBD UART V4 has no native restore-defaults opcode, so this writes the
+  /// LFP/NMC profile for the current cell count, then re-reads parameters.
+  Future<bool> factoryReset() async {
+    resetting = true;
+    lastError = null;
+    successMessage = null;
+    statusMessage = 'Restoring factory default settings...';
+    notifyListeners();
+
+    try {
+      parameters ??= await _readParametersFromDevice();
+      final current = parameters!;
+      final cells = current.cellCount > 0 ? current.cellCount : cellCount;
+      if (cells < 1) {
+        throw Exception(
+          'Cell count is unknown; cannot build a default profile',
+        );
+      }
+
+      var restored = false;
+      if (JbdConstants.supportsNativeFactoryReset) {
+        restored = await _tryNativeFactoryReset();
+      }
+
+      if (!restored) {
+        final profile = FactoryDefaultProfile.forPack(
+          chemistry: selectedChemistry,
+          cellCount: cells,
+          current: current,
+        );
+        await _writeFactoryProfile(profile);
+      }
+
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      parameters = await _readParametersFromDevice();
+      await refresh();
+
+      final expected = FactoryDefaultProfile.forPack(
+        chemistry: selectedChemistry,
+        cellCount: parameters!.cellCount,
+        current: parameters!,
+      );
+      if (!parameters!.matchesFactoryProfile(expected.parameters)) {
+        throw Exception(
+          'Parameters were re-read, but they do not match the factory profile',
+        );
+      }
+
+      successMessage = 'BMS restored to factory defaults.';
+      statusMessage = successMessage;
+      resetting = false;
+      notifyListeners();
+      return true;
+    } catch (error) {
+      lastError = error.toString();
+      statusMessage = 'Factory reset failed';
+      resetting = false;
+      notifyListeners();
+      try {
+        await bluetooth.send(ParameterReset.exitFactorySaveRequest());
+      } catch (_) {}
+      return false;
+    }
+  }
+
+  Future<ParameterResetResult> clearProtectionAndHistory() async {
+    resetting = true;
+    notifyListeners();
+    final steps = <ParameterReset>[];
+    try {
+      steps.add(
+        await _runResetStep(
+          ParameterReset.clearProtectionRequest(),
+          ParameterResetStep.clearProtection,
+        ),
+      );
+      steps.add(
+        await _runResetStep(
+          ParameterReset.clearHistoryRequest(),
+          ParameterResetStep.clearHistory,
+        ),
+      );
+      await refresh();
+      return _finishReset(steps, steps.every((step) => step.success));
+    } catch (error) {
+      lastError = error.toString();
+      return _finishReset(steps, false);
+    }
+  }
+
+  Future<bool> _tryNativeFactoryReset() async {
+    // Reserved for boards that later expose a restore-defaults opcode.
+    return false;
+  }
+
+  Future<void> _writeFactoryProfile(FactoryDefaultProfile profile) async {
+    final enter = await bluetooth.send(ParameterReset.enterFactoryRequest());
+    if (!enter.isOk) {
+      throw Exception('Could not enter factory mode to write default settings');
+    }
+
+    try {
+      var wroteWithFa = false;
+      try {
+        wroteWithFa = await _writeProfileViaFa(profile);
+      } catch (_) {
+        wroteWithFa = false;
+      }
+      if (!wroteWithFa) {
+        await _writeProfileViaRegisters(profile);
+      }
+    } finally {
+      final exit = await bluetooth.send(
+        ParameterReset.exitFactorySaveRequest(),
+      );
+      if (!exit.isOk) {
+        throw Exception('Could not save factory default settings');
+      }
+    }
+  }
+
+  Future<bool> _writeProfileViaFa(FactoryDefaultProfile profile) async {
+    final ordered = profile.registers.keys.toList()..sort();
+    for (final address in ordered) {
+      final index = address - JbdConstants.eepromBase;
+      if (index < 0) continue;
+      final response = await bluetooth.send(
+        JbdParameterCodec.writeFa(index, [profile.registers[address]!]),
+      );
+      if (!response.isOk) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> _writeProfileViaRegisters(FactoryDefaultProfile profile) async {
+    for (final entry in profile.registers.entries) {
+      final response = await bluetooth.send(
+        JbdParameterCodec.writeRegister(entry.key, entry.value),
+      );
+      if (!response.isOk) {
+        throw Exception(
+          'Failed to write register 0x${entry.key.toRadixString(16)}',
+        );
+      }
+    }
+  }
+
+  Future<BmsParameters> _readParametersFromDevice() async {
+    try {
+      final registers = await _readViaFa();
+      return JbdParameterCodec.parseParameters(registers);
+    } catch (_) {
+      final registers = await _readViaRegisters();
+      return JbdParameterCodec.parseParameters(registers);
+    }
+  }
+
+  Future<Map<int, int>> _readViaFa() async {
+    final registers = <int, int>{};
+    const starts = [0, 8, 16, 24, 32, 38];
+    const counts = [8, 8, 8, 8, 6, 2];
+    for (var i = 0; i < starts.length; i++) {
+      final response = await bluetooth.send(
+        JbdParameterCodec.readFa(starts[i], counts[i]),
+      );
+      registers.addAll(JbdParameterCodec.parseFaBlock(response));
+    }
+    if (!registers.containsKey(0x24) || !registers.containsKey(0x2F)) {
+      throw Exception('0xFA parameter read was incomplete');
+    }
+    return registers;
+  }
+
+  Future<Map<int, int>> _readViaRegisters() async {
+    final enter = await bluetooth.send(ParameterReset.enterFactoryRequest());
+    if (!enter.isOk) {
+      throw Exception('Factory mode is required to read EEPROM parameters');
+    }
+
+    final registers = <int, int>{};
+    try {
+      for (final address in JbdParameterCodec.readableRegisters) {
+        try {
+          final response = await bluetooth.send(
+            JbdParameterCodec.readRegister(address),
+          );
+          registers[address] = JbdParameterCodec.parseRegisterValue(
+            response,
+            address,
+          );
+        } catch (_) {
+          if (address == 0x36 || address == 0x37) {
+            continue;
+          }
+          rethrow;
+        }
+      }
+    } finally {
+      await bluetooth.send(ParameterReset.exitFactoryKeepRequest());
+    }
+    return registers;
+  }
+
+  Future<ParameterReset> _runResetStep(
+    JbdRequest request,
+    ParameterResetStep step,
+  ) async {
+    final response = await bluetooth.send(request);
+    return ParameterReset.fromResponse(response, step);
+  }
+
+  ParameterResetResult _finishReset(List<ParameterReset> steps, bool success) {
+    resetting = false;
+    final result = ParameterResetResult(steps: steps, success: success);
+    statusMessage = result.summary;
+    if (!success) {
+      lastError = result.summary;
+    }
+    notifyListeners();
+    return result;
+  }
+
+  void _startPolling() {
+    _pollTimer?.cancel();
+    polling = true;
+    _pollTimer = Timer.periodic(JbdConstants.pollInterval, (_) {
+      if (!resetting &&
+          !loadingParameters &&
+          !writingParameters &&
+          isConnected) {
+        refresh();
+      }
+    });
+  }
+
+  Future<void> openPermissionSettings() => permissions.openSettings();
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _scanSub?.cancel();
+    _logSub?.cancel();
+    bluetooth.dispose();
+    super.dispose();
+  }
+}

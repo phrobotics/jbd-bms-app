@@ -1,0 +1,53 @@
+import 'package:flutter/material.dart';
+
+import '../protocol/jbd_constants.dart';
+import '../services/bms_controller.dart';
+
+class InformationScreen extends StatelessWidget {
+  const InformationScreen({super.key, required this.controller});
+
+  final BmsController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final info = controller.basicInfo;
+    final rows = <(String, String)>[
+      ('Device name', controller.deviceName ?? '--'),
+      ('MAC address', controller.macAddress ?? '--'),
+      ('Model ID', controller.modelId),
+      ('Hardware version', controller.hardwareVersion ?? '--'),
+      ('Firmware version', info?.softwareVersion ?? '--'),
+      (
+        'Manufacture date',
+        info?.manufactureDate?.toIso8601String().split('T').first ?? '--',
+      ),
+      ('Cell count', '${controller.cellCount}S'),
+      ('Chemistry', controller.selectedChemistry.label),
+      ('UART', '${JbdConstants.uartBaudRate} bps 8N1'),
+      ('BLE service', 'FF00'),
+      ('Notify / Write', 'FF01 / FF02'),
+      ('Connection', controller.isConnected ? 'Connected' : 'Disconnected'),
+    ];
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+      children: [
+        Card(
+          child: Column(
+            children: [
+              for (final row in rows)
+                ListTile(
+                  dense: true,
+                  title: Text(row.$1),
+                  trailing: SizedBox(
+                    width: 180,
+                    child: Text(row.$2, textAlign: TextAlign.right),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}

@@ -1,0 +1,60 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+class PermissionService {
+  Future<PermissionResult> ensureBluetoothPermissions() async {
+    if (kIsWeb) {
+      return const PermissionResult.granted();
+    }
+
+    final permissions = <Permission>[Permission.locationWhenInUse];
+
+    if (Platform.isAndroid) {
+      permissions.addAll([
+        Permission.bluetoothScan,
+        Permission.bluetoothConnect,
+        Permission.location,
+      ]);
+    } else if (Platform.isIOS) {
+      permissions.add(Permission.bluetooth);
+    }
+
+    final statuses = await permissions.request();
+    final denied = statuses.entries
+        .where((entry) => !entry.value.isGranted && !entry.value.isLimited)
+        .map((entry) => entry.key)
+        .toList();
+
+    if (denied.isEmpty) {
+      return const PermissionResult.granted();
+    }
+
+    final permanentlyDenied = statuses.values.any(
+      (status) => status.isPermanentlyDenied,
+    );
+    return PermissionResult.denied(
+      permanentlyDenied: permanentlyDenied,
+      missing: denied.map((permission) => permission.toString()).toList(),
+    );
+  }
+
+  Future<bool> openSettings() => openAppSettings();
+}
+
+class PermissionResult {
+  const PermissionResult.granted()
+    : granted = true,
+      permanentlyDenied = false,
+      missing = const [];
+
+  const PermissionResult.denied({
+    required this.permanentlyDenied,
+    required this.missing,
+  }) : granted = false;
+
+  final bool granted;
+  final bool permanentlyDenied;
+  final List<String> missing;
+}

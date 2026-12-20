@@ -1,0 +1,80 @@
+import 'package:flutter/material.dart';
+
+import '../services/bms_controller.dart';
+import 'information_screen.dart';
+import 'parameters_screen.dart';
+import 'realtime_screen.dart';
+
+class DashboardScreen extends StatefulWidget {
+  const DashboardScreen({super.key, required this.controller});
+
+  final BmsController controller;
+
+  @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen> {
+  int _index = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: widget.controller,
+      builder: (context, _) {
+        final info = widget.controller.basicInfo;
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(widget.controller.deviceName ?? 'JBD BMS'),
+            actions: [
+              IconButton(
+                tooltip: 'Refresh',
+                onPressed: () async {
+                  await widget.controller.refresh();
+                  await widget.controller.readParameters();
+                },
+                icon: const Icon(Icons.refresh),
+              ),
+              IconButton(
+                tooltip: 'Disconnect',
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.link_off),
+              ),
+            ],
+          ),
+          body: info == null
+              ? const Center(child: CircularProgressIndicator())
+              : IndexedStack(
+                  index: _index,
+                  children: [
+                    RealtimeScreen(controller: widget.controller),
+                    ParametersScreen(controller: widget.controller),
+                    InformationScreen(controller: widget.controller),
+                  ],
+                ),
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: _index,
+            onDestinationSelected: (value) => setState(() => _index = value),
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.speed_outlined),
+                selectedIcon: Icon(Icons.speed),
+                label: 'Real-Time',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.tune_outlined),
+                selectedIcon: Icon(Icons.tune),
+                label: 'Parameters',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.info_outline),
+                selectedIcon: Icon(Icons.info),
+                label: 'Information',
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
