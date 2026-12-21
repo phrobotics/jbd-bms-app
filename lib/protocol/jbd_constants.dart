@@ -26,6 +26,8 @@ class JbdConstants {
   static const int cmdHardwareVersion = 0x05;
   static const int cmdEnterFactory = 0x00;
   static const int cmdExitFactory = 0x01;
+  static const int cmdUsePassword = 0x06;
+  static const int cmdClearPassword = 0x09;
   static const int cmdControl = 0x0A;
   static const int cmdParameters = 0xFA;
   static const int cmdMos = 0xE1;
@@ -62,4 +64,5 @@ class JbdConstants {
   static const Duration pollInterval = Duration(seconds: 2);
   static const Duration writeGap = Duration(milliseconds: 120);
   static const Duration writeSettle = Duration(milliseconds: 400);
+  static const Duration factoryPrepareDelay = Duration(milliseconds: 300);
 }

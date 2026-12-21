@@ -6,12 +6,15 @@ import '../models/basic_info.dart';
 import '../models/battery_chemistry.dart';
 import '../models/bms_parameters.dart';
 import '../models/cell_voltages.dart';
+import '../models/diagnostic_report.dart';
 import '../models/factory_defaults.dart';
 import '../models/mos_control.dart';
 import '../models/parameter_reset.dart';
 import '../protocol/jbd_constants.dart';
+import '../protocol/jbd_exception.dart';
 import '../protocol/jbd_frame.dart';
 import '../protocol/jbd_parameters.dart';
+import '../protocol/jbd_password.dart';
 import '../protocol/uart_debug_entry.dart';
 import 'bluetooth_service.dart';
 import 'permission_service.dart';
@@ -25,6 +28,7 @@ class BmsController extends ChangeNotifier {
 
   final JbdBluetoothService bluetooth;
   final PermissionService permissions;
+  final DiagnosticReportStore diagnostics = DiagnosticReportStore();
 
   final List<JbdScanDevice> devices = [];
   final List<String> logs = [];
@@ -47,6 +51,13 @@ class BmsController extends ChangeNotifier {
   bool resetting = false;
   bool loadingParameters = false;
   bool writingParameters = false;
+  bool unlockingFactory = false;
+  bool factoryUnlockRequired = false;
+  bool factoryModeUnlocked = false;
+  String? sessionPassword;
+
+  /// UI hook used to pause a write and collect the BMS password after rx[2] == 0x80.
+  Future<String?> Function()? passwordPrompt;
 
   StreamSubscription<List<JbdScanDevice>>? _scanSub;
   StreamSubscription<String>? _logSub;
@@ -56,7 +67,7 @@ class BmsController extends ChangeNotifier {
   int _pollPauseCount = 0;
 
   bool get isConnected => bluetooth.isConnected;
-  bool get savingToBms => writingParameters || resetting;
+  bool get savingToBms => writingParameters || resetting || unlockingFactory;
 
   int get cellCount {
     final configured = parameters?.cellCount ?? 0;
@@ -174,6 +185,9 @@ class BmsController extends ChangeNotifier {
     deviceName = null;
     macAddress = null;
     successMessage = null;
+    factoryUnlockRequired = false;
+    factoryModeUnlocked = false;
+    sessionPassword = null;
     statusMessage = 'Disconnected';
     notifyListeners();
   }
@@ -395,6 +409,9 @@ class BmsController extends ChangeNotifier {
       draftParameters = previousDraft;
       selectedChemistry = previousChemistry;
       lastError = error.toString();
+      if (error is FactoryModeLockedException) {
+        factoryUnlockRequired = true;
+      }
       if (factoryReset) {
         statusMessage = 'Factory reset failed';
       }
@@ -537,20 +554,76 @@ class BmsController extends ChangeNotifier {
     return false;
   }
 
+  Future<bool> unlockFactoryMode({
+    String? password,
+    bool clearPasswordAfter = false,
+  }) async {
+    if (!isConnected) {
+      lastError = 'Connect to a BMS before unlocking factory mode';
+      notifyListeners();
+      return false;
+    }
+
+    unlockingFactory = true;
+    lastError = null;
+    successMessage = null;
+    statusMessage = 'Unlocking factory mode...';
+    notifyListeners();
+
+    await _beginExclusiveUart();
+    var entered = false;
+    try {
+      await _enterFactoryMode(password: password ?? sessionPassword);
+      entered = true;
+      if (clearPasswordAfter) {
+        await _clearPasswordAfterUnlock();
+      }
+      successMessage = clearPasswordAfter
+          ? 'Factory mode unlocked and password cleared.'
+          : 'Factory mode unlocked.';
+      statusMessage = successMessage;
+      factoryUnlockRequired = false;
+      return true;
+    } catch (error) {
+      lastError = error.toString();
+      if (error is FactoryModeLockedException) {
+        factoryUnlockRequired = true;
+      }
+      statusMessage = 'Factory mode unlock failed';
+      return false;
+    } finally {
+      if (entered) {
+        try {
+          await _exitFactoryMode(save: false);
+        } catch (error) {
+          lastError ??= error.toString();
+        }
+      }
+      unlockingFactory = false;
+      _endExclusiveUart();
+      notifyListeners();
+    }
+  }
+
+  Future<bool> clearBmsPassword() async {
+    if (!factoryModeUnlocked && sessionPassword == null) {
+      lastError =
+          'Unlock factory mode with a valid password before clearing it';
+      notifyListeners();
+      return false;
+    }
+    return unlockFactoryMode(
+      password: sessionPassword,
+      clearPasswordAfter: true,
+    );
+  }
+
   Future<void> _writeFactoryProfile(FactoryDefaultProfile profile) async {
     Object? writeError;
     StackTrace? writeStack;
 
-    bluetooth.logStep('STEP A Enter factory mode: write 0x00 payload 56 78');
     try {
-      final enter = await _sendWrite(ParameterReset.enterFactoryRequest());
-      _throwIfStatusError(enter, 'enter factory mode');
-      if (!enter.isOk) {
-        throw Exception(
-          'Could not enter factory mode to write default settings',
-        );
-      }
-
+      await _enterFactoryMode(password: sessionPassword);
       bluetooth.logStep('STEP B Write EEPROM parameters sequentially');
       await _writeProfileViaRegisters(profile);
     } catch (error, stack) {
@@ -559,11 +632,7 @@ class BmsController extends ChangeNotifier {
     } finally {
       bluetooth.logStep('STEP C Exit factory mode: write 0x01 payload 28 28');
       try {
-        final exit = await _sendWrite(ParameterReset.exitFactorySaveRequest());
-        _throwIfStatusError(exit, 'exit factory mode');
-        if (!exit.isOk) {
-          throw Exception('Could not save factory default settings');
-        }
+        await _exitFactoryMode(save: true);
       } catch (error, stack) {
         writeError ??= error;
         writeStack ??= stack;
@@ -575,6 +644,236 @@ class BmsController extends ChangeNotifier {
     }
   }
 
+  Future<void> _prepareFactoryMode() async {
+    await bluetooth.waitUntilIdle();
+    await Future<void>.delayed(JbdConstants.factoryPrepareDelay);
+    bluetooth.flushRx();
+  }
+
+  Future<void> _enterFactoryMode({String? password}) async {
+    await _prepareFactoryMode();
+    bluetooth.logStep(
+      'STEP A Enter factory mode: write 0x00 payload 56 78 TX DD 5A 00 02 56 78 FF 30 77',
+    );
+
+    JbdResponse enter;
+    try {
+      enter = await _sendWrite(ParameterReset.enterFactoryRequest());
+    } catch (error) {
+      _recordFailure(stage: DiagnosticStage.enterFactory, error: error);
+      rethrow;
+    }
+
+    if (_statusByte(enter) == JbdConstants.statusOk) {
+      factoryModeUnlocked = true;
+      factoryUnlockRequired = false;
+      return;
+    }
+
+    _recordResponseFailure(
+      stage: DiagnosticStage.enterFactory,
+      response: enter,
+      message: _factoryEnterFailureMessage(enter),
+    );
+
+    // rx[2] == 0x80 means the BMS rejected factory mode because it is password-locked.
+    if (_statusByte(enter) == JbdConstants.statusError ||
+        _isLockStatus(_statusByte(enter))) {
+      var unlockPassword = password ?? sessionPassword;
+      if (unlockPassword == null || unlockPassword.isEmpty) {
+        statusMessage = 'BMS is password-locked. Enter the factory password.';
+        notifyListeners();
+        unlockPassword = await passwordPrompt?.call();
+      }
+      if (unlockPassword != null && unlockPassword.isNotEmpty) {
+        await _unlockPassword(unlockPassword);
+        await _prepareFactoryMode();
+        try {
+          enter = await _sendWrite(ParameterReset.enterFactoryRequest());
+        } catch (error) {
+          _recordFailure(stage: DiagnosticStage.enterFactory, error: error);
+          rethrow;
+        }
+        if (_statusByte(enter) == JbdConstants.statusOk) {
+          factoryModeUnlocked = true;
+          factoryUnlockRequired = false;
+          sessionPassword = unlockPassword;
+          return;
+        }
+        _recordResponseFailure(
+          stage: DiagnosticStage.enterFactory,
+          response: enter,
+          message: _factoryEnterFailureMessage(enter),
+        );
+      }
+      factoryUnlockRequired = true;
+      throw FactoryModeLockedException(
+        _factoryEnterFailureMessage(enter),
+        rxHex: bluetooth.lastRxHex,
+        status: _statusByte(enter),
+      );
+    }
+
+    throw Exception(_factoryEnterFailureMessage(enter));
+  }
+
+  int _statusByte(JbdResponse response) {
+    if (response.raw.length > 2) return response.raw[2];
+    return response.status;
+  }
+
+  Future<void> _unlockPassword(String password) async {
+    await _prepareFactoryMode();
+    bluetooth.logStep('UNLOCK_PASSWORD write 0x06 with 6-character password');
+    try {
+      final response = await _sendWrite(
+        JbdPassword.usePasswordRequest(password),
+      );
+      if (_statusByte(response) != JbdConstants.statusOk) {
+        _recordResponseFailure(
+          stage: DiagnosticStage.unlockPassword,
+          response: response,
+          message:
+              'Password unlock failed with status 0x${response.status.toRadixString(16)}. RX ${bluetooth.lastRxHex}',
+        );
+        throw FactoryModeLockedException(
+          'Password unlock failed. RX ${bluetooth.lastRxHex.isEmpty ? '--' : bluetooth.lastRxHex}',
+          rxHex: bluetooth.lastRxHex,
+          status: response.status,
+        );
+      }
+      sessionPassword = password;
+    } catch (error) {
+      if (error is! FactoryModeLockedException) {
+        _recordFailure(stage: DiagnosticStage.unlockPassword, error: error);
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _clearPasswordAfterUnlock() async {
+    bluetooth.logStep('Clear password: write 0x09 payload J1B2D4');
+    final response = await _sendWrite(JbdPassword.clearPasswordRequest());
+    if (!response.isOk) {
+      _recordResponseFailure(
+        stage: DiagnosticStage.unlockPassword,
+        response: response,
+        message:
+            'Clear password failed with status 0x${response.status.toRadixString(16)}. RX ${bluetooth.lastRxHex}',
+      );
+      throw Exception(
+        'Could not clear BMS password. RX ${bluetooth.lastRxHex.isEmpty ? '--' : bluetooth.lastRxHex}',
+      );
+    }
+    sessionPassword = null;
+  }
+
+  Future<void> _exitFactoryMode({required bool save}) async {
+    await _prepareFactoryMode();
+    final request = save
+        ? ParameterReset.exitFactorySaveRequest()
+        : ParameterReset.exitFactoryKeepRequest();
+    try {
+      final exit = await _sendWrite(request);
+      _throwIfStatusError(exit, 'exit factory mode');
+      if (_statusByte(exit) != JbdConstants.statusOk) {
+        _recordResponseFailure(
+          stage: DiagnosticStage.exitFactory,
+          response: exit,
+          message:
+              'Could not exit factory mode. RX ${bluetooth.lastRxHex} status=0x${exit.status.toRadixString(16)}',
+        );
+        throw Exception(
+          'Could not ${save ? 'save' : 'exit'} factory default settings. RX ${bluetooth.lastRxHex}',
+        );
+      }
+    } catch (error) {
+      if (error is JbdTimeoutException ||
+          error.toString().toLowerCase().contains('checksum')) {
+        _recordFailure(stage: DiagnosticStage.exitFactory, error: error);
+      }
+      rethrow;
+    } finally {
+      factoryModeUnlocked = false;
+    }
+  }
+
+  String _factoryEnterFailureMessage(JbdResponse response) {
+    final status = _statusByte(response);
+    final rx = bluetooth.lastRxHex.isEmpty ? response.hex : bluetooth.lastRxHex;
+    final statusByte = rx
+        .split(' ')
+        .where((part) => part.isNotEmpty)
+        .skip(2)
+        .take(1)
+        .join();
+    return 'Could not enter factory mode to write default settings. '
+        'TX ${ParameterReset.enterFactoryRequest().hex} '
+        'RX ${rx.isEmpty ? '--' : rx} '
+        'status=0x${status.toRadixString(16).padLeft(2, '0')}'
+        '${statusByte.isEmpty ? '' : ' rx[2]=0x$statusByte'}';
+  }
+
+  bool _isLockStatus(int status) {
+    return status == JbdConstants.statusError ||
+        status == JbdConstants.statusInvalid ||
+        status == JbdConstants.statusPassword;
+  }
+
+  void _recordResponseFailure({
+    required DiagnosticStage stage,
+    required JbdResponse response,
+    required String message,
+  }) {
+    diagnostics.add(
+      DiagnosticEntry(
+        timestamp: DateTime.now(),
+        stage: stage,
+        txHex: bluetooth.lastTxHex,
+        rxHex: bluetooth.lastRxHex.isEmpty ? response.hex : bluetooth.lastRxHex,
+        errorCode:
+            '0x${_statusByte(response).toRadixString(16).padLeft(2, '0').toUpperCase()}',
+        message: message,
+        snapshot: _snapshot(),
+      ),
+    );
+  }
+
+  void _recordFailure({required DiagnosticStage stage, required Object error}) {
+    if (error is FactoryModeLockedException) {
+      // The failing factory/password response was already recorded.
+      return;
+    }
+    final text = error.toString();
+    final errorCode = error is JbdTimeoutException
+        ? 'TIMEOUT'
+        : (text.toLowerCase().contains('checksum') ? 'CHECKSUM' : 'ERROR');
+    diagnostics.add(
+      DiagnosticEntry(
+        timestamp: DateTime.now(),
+        stage: stage,
+        txHex: bluetooth.lastTxHex,
+        rxHex: bluetooth.lastRxHex,
+        errorCode: errorCode,
+        message: text,
+        snapshot: _snapshot(),
+      ),
+    );
+  }
+
+  BatterySnapshot _snapshot() {
+    return BatterySnapshot(
+      cellMillivolts: List<int>.from(cellVoltages?.millivolts ?? const <int>[]),
+      temperaturesC: List<double>.from(
+        basicInfo?.temperaturesC ?? const <double>[],
+      ),
+      protectionBits: basicInfo?.protection.bits ?? 0,
+      protectionLabels: List<String>.from(
+        basicInfo?.protection.activeLabels ?? const <String>[],
+      ),
+    );
+  }
+
   Future<void> _writeProfileViaRegisters(FactoryDefaultProfile profile) async {
     final addresses = profile.registers.keys.toList()
       ..sort((a, b) {
@@ -583,23 +882,37 @@ class BmsController extends ChangeNotifier {
         return a.compareTo(b);
       });
     for (final address in addresses) {
-      final response = await _sendWrite(
-        JbdParameterCodec.writeRegister(address, profile.registers[address]!),
-      );
-      _throwIfStatusError(
-        response,
-        'write register 0x${address.toRadixString(16)}',
-      );
-      if (!response.isOk) {
-        throw Exception(
-          'Failed to write register 0x${address.toRadixString(16)}',
+      try {
+        final response = await _sendWrite(
+          JbdParameterCodec.writeRegister(address, profile.registers[address]!),
         );
+        _throwIfStatusError(
+          response,
+          'write register 0x${address.toRadixString(16)}',
+        );
+        if (_statusByte(response) != JbdConstants.statusOk) {
+          _recordResponseFailure(
+            stage: DiagnosticStage.writeReg,
+            response: response,
+            message:
+                'Failed to write register 0x${address.toRadixString(16)}. RX ${bluetooth.lastRxHex}',
+          );
+          throw Exception(
+            'Failed to write register 0x${address.toRadixString(16)}. RX ${bluetooth.lastRxHex}',
+          );
+        }
+      } catch (error) {
+        if (error is JbdTimeoutException ||
+            error.toString().toLowerCase().contains('checksum')) {
+          _recordFailure(stage: DiagnosticStage.writeReg, error: error);
+        }
+        rethrow;
       }
     }
   }
 
   void _throwIfStatusError(JbdResponse response, String action) {
-    if (response.status == JbdConstants.statusError) {
+    if (_statusByte(response) == JbdConstants.statusError) {
       throw Exception('BMS returned error status 0x80 while trying to $action');
     }
   }
@@ -637,10 +950,7 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<Map<int, int>> _readViaRegisters() async {
-    final enter = await bluetooth.send(ParameterReset.enterFactoryRequest());
-    if (!enter.isOk) {
-      throw Exception('Factory mode is required to read EEPROM parameters');
-    }
+    await _enterFactoryMode(password: sessionPassword);
 
     final registers = <int, int>{};
     try {
@@ -661,7 +971,7 @@ class BmsController extends ChangeNotifier {
         }
       }
     } finally {
-      await bluetooth.send(ParameterReset.exitFactoryKeepRequest());
+      await _exitFactoryMode(save: false);
     }
     return registers;
   }
@@ -731,6 +1041,7 @@ class BmsController extends ChangeNotifier {
     _scanSub?.cancel();
     _logSub?.cancel();
     _packetSub?.cancel();
+    diagnostics.dispose();
     bluetooth.dispose();
     super.dispose();
   }

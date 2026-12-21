@@ -46,6 +46,9 @@ class JbdBluetoothService {
   Future<void> _uartQueue = Future<void>.value();
   int _queuedTransactions = 0;
   int _session = 0;
+  String lastTxHex = '';
+  String lastRxHex = '';
+  int? lastRxStatus;
 
   Stream<JbdResponse> get responses => _responseController.stream;
   Stream<String> get logs => _logController.stream;
@@ -63,6 +66,14 @@ class JbdBluetoothService {
     while (_queuedTransactions > 0) {
       await _uartQueue;
     }
+  }
+
+  /// Drop any partial UART bytes left over from polling or a timed-out frame.
+  void flushRx() {
+    _assembler.clear();
+    lastRxHex = '';
+    lastRxStatus = null;
+    _log('Flushed stale UART RX bytes');
   }
 
   Stream<List<JbdScanDevice>> scan({
@@ -197,6 +208,9 @@ class JbdBluetoothService {
 
     final bytes = request.toBytes();
     final txHex = toHex(bytes);
+    lastTxHex = txHex;
+    lastRxHex = '';
+    lastRxStatus = null;
     _log('TX $txHex');
     _emitPacket(UartDebugEntry(label: 'TX', hex: txHex));
     final writeChar = _writeCharacteristic!;
@@ -209,7 +223,7 @@ class JbdBluetoothService {
       return await completer.future.timeout(timeout);
     } on TimeoutException {
       throw JbdTimeoutException(
-        'Timed out waiting for 0x${request.command.toRadixString(16)}',
+        'Timed out waiting for 0x${request.command.toRadixString(16)}. TX $txHex RX ${lastRxHex.isEmpty ? '--' : lastRxHex}',
       );
     } finally {
       if (identical(_pending, completer)) {
@@ -222,11 +236,17 @@ class JbdBluetoothService {
   void _onNotify(List<int> value) {
     if (value.isEmpty) return;
     final rxHex = toHex(value);
+    lastRxHex = rxHex;
+    if (value.length >= 3 && value.first == JbdConstants.startByte) {
+      lastRxStatus = value[2];
+    }
     _log('RX $rxHex');
     try {
       final frames = _assembler.add(value);
       var errorStatus = _rawStatusIsError(value);
       for (final frame in frames) {
+        lastRxHex = frame.hex;
+        lastRxStatus = frame.status;
         _responseController.add(frame);
         if (frame.status == JbdConstants.statusError) {
           errorStatus = true;
@@ -245,7 +265,11 @@ class JbdBluetoothService {
     } catch (error) {
       _log('Parse error: $error');
       _emitPacket(UartDebugEntry(label: 'RX', hex: rxHex, errorStatus: true));
-      _failPending(error);
+      _failPending(
+        error is JbdProtocolException
+            ? error
+            : JbdProtocolException('$error', bytes: value),
+      );
     }
   }
 

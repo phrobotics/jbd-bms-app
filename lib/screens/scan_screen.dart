@@ -38,8 +38,10 @@ class ScanScreen extends StatelessWidget {
                 onPressed: () {
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) =>
-                          SettingsScreen(themeController: themeController),
+                      builder: (_) => SettingsScreen(
+                        themeController: themeController,
+                        controller: controller,
+                      ),
                     ),
                   );
                 },

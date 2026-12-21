@@ -11,11 +11,17 @@ import 'package:jbd_bms/models/parameter_reset.dart';
 import 'package:jbd_bms/protocol/jbd_checksum.dart';
 import 'package:jbd_bms/protocol/jbd_constants.dart';
 import 'package:jbd_bms/protocol/jbd_frame.dart';
+import 'package:jbd_bms/models/diagnostic_report.dart';
 import 'package:jbd_bms/protocol/jbd_parameters.dart';
+import 'package:jbd_bms/protocol/jbd_password.dart';
 
 void main() {
   test('UART baud rate is 9600', () {
     expect(JbdConstants.uartBaudRate, 9600);
+  });
+
+  test('factory mode prepare waits 300ms before enter/unlock writes', () {
+    expect(JbdConstants.factoryPrepareDelay, const Duration(milliseconds: 300));
   });
 
   test('read basic info frame matches documented checksum', () {
@@ -47,6 +53,42 @@ void main() {
   test('EEPROM register writes use factory-mode UART frames', () {
     final frame = JbdParameterCodec.writeRegister(0x24, 4200).toBytes();
     expect(toHex(frame), 'DD 5A 24 02 10 68 FF 62 77');
+  });
+
+  test('password unlock and clear frames use JBD 0x06 / 0x09 registers', () {
+    expect(
+      toHex(JbdPassword.usePasswordRequest('000000').toBytes()),
+      'DD 5A 06 07 06 30 30 30 30 30 30 FE CD 77',
+    );
+    expect(
+      toHex(JbdPassword.clearPasswordRequest().toBytes()),
+      'DD 5A 09 07 06 4A 31 42 32 44 34 FE 83 77',
+    );
+  });
+
+  test('diagnostic store ignores nothing it records and analyzes 0x80', () {
+    final store = DiagnosticReportStore();
+    store.add(
+      DiagnosticEntry(
+        timestamp: DateTime(2026, 12, 21, 8, 30),
+        stage: DiagnosticStage.enterFactory,
+        txHex: 'DD 5A 00 02 56 78 FF 30 77',
+        rxHex: 'DD 00 80 00 FF 80 77',
+        errorCode: '0x80',
+        message: 'Could not enter factory mode',
+        snapshot: const BatterySnapshot(
+          cellMillivolts: [3300, 3298],
+          temperaturesC: [25.0],
+          protectionBits: 0,
+          protectionLabels: [],
+        ),
+      ),
+    );
+
+    expect(store.analyzeLatest(), contains('0x80'));
+    expect(store.buildFullReport(), contains('ENTER_FACTORY'));
+    store.clear();
+    expect(store.entries, isEmpty);
   });
 
   test('parses documented basic info response', () {

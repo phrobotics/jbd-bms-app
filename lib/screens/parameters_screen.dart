@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 
 import '../models/battery_chemistry.dart';
 import '../models/bms_parameters.dart';
+import '../protocol/jbd_password.dart';
 import '../protocol/uart_debug_entry.dart';
 import '../services/bms_controller.dart';
+import '../widgets/diagnostic_report_card.dart';
 
 class ParametersScreen extends StatefulWidget {
   const ParametersScreen({super.key, required this.controller});
@@ -17,6 +19,29 @@ class ParametersScreen extends StatefulWidget {
 
 class _ParametersScreenState extends State<ParametersScreen> {
   BmsController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    controller.passwordPrompt = _requestPasswordFromUi;
+  }
+
+  @override
+  void dispose() {
+    controller.passwordPrompt = null;
+    super.dispose();
+  }
+
+  Future<String?> _requestPasswordFromUi() async {
+    if (!mounted) return null;
+    final password = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const _PasswordUnlockDialog(),
+    );
+    if (password == null || password.isEmpty) return null;
+    return password;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -88,6 +113,12 @@ class _ParametersScreenState extends State<ParametersScreen> {
               ],
             ),
             const SizedBox(height: 12),
+            _UnlockFactoryCard(
+              controller: controller,
+              onUnlock: () => _unlockFactory(context),
+              onClearPassword: () => _clearPassword(context),
+            ),
+            const SizedBox(height: 12),
             _ChemistryCard(
               controller: controller,
               onChanged: (chemistry) => _confirmChemistry(context, chemistry),
@@ -118,7 +149,13 @@ class _ParametersScreenState extends State<ParametersScreen> {
                 onChanged: controller.updateDraft,
               ),
             const SizedBox(height: 16),
-            _FactoryResetCard(controller: controller),
+            _FactoryResetCard(
+              controller: controller,
+              onFinished: (ok) =>
+                  _afterWrite(context, ok, retry: controller.factoryReset),
+            ),
+            const SizedBox(height: 12),
+            DiagnosticReportCard(store: controller.diagnostics),
             const SizedBox(height: 12),
             _UartDebugLog(entries: controller.uartDebugLog),
           ],
@@ -155,7 +192,13 @@ class _ParametersScreenState extends State<ParametersScreen> {
       },
     );
     if (confirmed != true) return;
-    final ok = await controller.writeChemistryProfile(chemistry);
+    var ok = await controller.writeChemistryProfile(chemistry);
+    if (!context.mounted) return;
+    ok = await _afterWrite(
+      context,
+      ok,
+      retry: () => controller.writeChemistryProfile(chemistry),
+    );
     if (!context.mounted) return;
     _toast(
       context,
@@ -190,7 +233,13 @@ class _ParametersScreenState extends State<ParametersScreen> {
       },
     );
     if (confirmed != true) return;
-    final ok = await controller.writeCellCount(count);
+    var ok = await controller.writeCellCount(count);
+    if (!context.mounted) return;
+    ok = await _afterWrite(
+      context,
+      ok,
+      retry: () => controller.writeCellCount(count),
+    );
     if (!context.mounted) return;
     _toast(
       context,
@@ -223,13 +272,65 @@ class _ParametersScreenState extends State<ParametersScreen> {
       },
     );
     if (confirmed != true) return;
-    final ok = await controller.writeDraftParameters();
+    var ok = await controller.writeDraftParameters();
+    if (!context.mounted) return;
+    ok = await _afterWrite(context, ok, retry: controller.writeDraftParameters);
     if (!context.mounted) return;
     _toast(
       context,
       ok
           ? 'Parameters written and re-read from the BMS.'
           : (controller.lastError ?? 'Parameter write failed'),
+    );
+  }
+
+  Future<bool> _afterWrite(
+    BuildContext context,
+    bool ok, {
+    Future<bool> Function()? retry,
+  }) async {
+    if (ok || !controller.factoryUnlockRequired) return ok;
+    // Password is collected during the write when rx[2] == 0x80.
+    if (controller.passwordPrompt != null) return false;
+    final unlocked = await _promptPasswordUnlock(context);
+    if (!unlocked || retry == null || !context.mounted) return false;
+    return retry();
+  }
+
+  Future<void> _unlockFactory(BuildContext context) async {
+    final unlocked = await controller.unlockFactoryMode();
+    if (!context.mounted) return;
+    _toast(
+      context,
+      unlocked
+          ? (controller.successMessage ?? 'Factory mode unlocked.')
+          : (controller.lastError ?? 'Factory mode unlock failed'),
+    );
+  }
+
+  Future<void> _clearPassword(BuildContext context) async {
+    final ok = await controller.clearBmsPassword();
+    if (!context.mounted) return;
+    _toast(
+      context,
+      ok
+          ? 'BMS password cleared.'
+          : (controller.lastError ?? 'Could not clear BMS password'),
+    );
+  }
+
+  Future<bool> _promptPasswordUnlock(
+    BuildContext context, {
+    bool allowEmptyPassword = false,
+  }) async {
+    final password = await showDialog<String>(
+      context: context,
+      builder: (context) => const _PasswordUnlockDialog(),
+    );
+    if (password == null) return false;
+    if (!allowEmptyPassword && password.isEmpty) return false;
+    return controller.unlockFactoryMode(
+      password: password.isEmpty ? JbdPassword.defaultPassword : password,
     );
   }
 
@@ -476,10 +577,109 @@ class _NumberField extends StatelessWidget {
   }
 }
 
-class _FactoryResetCard extends StatelessWidget {
-  const _FactoryResetCard({required this.controller});
+class _UnlockFactoryCard extends StatelessWidget {
+  const _UnlockFactoryCard({
+    required this.controller,
+    required this.onUnlock,
+    required this.onClearPassword,
+  });
 
   final BmsController controller;
+  final VoidCallback onUnlock;
+  final VoidCallback onClearPassword;
+
+  @override
+  Widget build(BuildContext context) {
+    final canClear =
+        controller.factoryModeUnlocked || controller.sessionPassword != null;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Factory Mode / Password',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: controller.savingToBms ? null : onUnlock,
+              icon: const Icon(Icons.lock_open),
+              label: const Text('Unlock Factory Mode / Password'),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: controller.savingToBms || !canClear
+                  ? null
+                  : onClearPassword,
+              child: const Text('Clear BMS password'),
+            ),
+            Text(
+              'If factory mode returns 0x80, enter the 6-character BMS password. Default hint: 000000.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PasswordUnlockDialog extends StatefulWidget {
+  const _PasswordUnlockDialog();
+
+  @override
+  State<_PasswordUnlockDialog> createState() => _PasswordUnlockDialogState();
+}
+
+class _PasswordUnlockDialogState extends State<_PasswordUnlockDialog> {
+  late final TextEditingController _password;
+
+  @override
+  void initState() {
+    super.initState();
+    _password = TextEditingController(text: JbdPassword.defaultPassword);
+  }
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Unlock Factory Mode'),
+      content: TextField(
+        controller: _password,
+        maxLength: 6,
+        obscureText: true,
+        decoration: const InputDecoration(
+          labelText: 'BMS password',
+          hintText: '000000',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _password.text.trim()),
+          child: const Text('Unlock'),
+        ),
+      ],
+    );
+  }
+}
+
+class _FactoryResetCard extends StatelessWidget {
+  const _FactoryResetCard({required this.controller, required this.onFinished});
+
+  final BmsController controller;
+  final Future<bool> Function(bool ok) onFinished;
 
   @override
   Widget build(BuildContext context) {
@@ -544,7 +744,9 @@ class _FactoryResetCard extends StatelessWidget {
     );
     if (confirmed != true || !context.mounted) return;
 
-    final ok = await controller.factoryReset();
+    var ok = await controller.factoryReset();
+    if (!context.mounted) return;
+    ok = await onFinished(ok);
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(

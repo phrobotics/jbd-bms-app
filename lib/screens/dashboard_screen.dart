@@ -42,6 +42,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     MaterialPageRoute<void>(
                       builder: (_) => SettingsScreen(
                         themeController: widget.themeController,
+                        controller: widget.controller,
                       ),
                     ),
                   );

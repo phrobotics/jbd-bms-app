@@ -97,6 +97,7 @@ void main() {
 
     expect(find.text('UART Read'), findsOneWidget);
     expect(find.text('UART Write'), findsOneWidget);
+    expect(find.text('Unlock Factory Mode / Password'), findsOneWidget);
     expect(find.text('Battery Type'), findsOneWidget);
     expect(find.text('Cell Count (4S–24S)'), findsOneWidget);
 
@@ -143,6 +144,19 @@ void main() {
           .first,
     );
     expect(debugLog, findsOneWidget);
+
+    final panicReport = find.textContaining('Panic / Write Report');
+    await tester.scrollUntilVisible(
+      panicReport,
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byType(ParametersScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(panicReport, findsOneWidget);
 
     await tester.tap(find.text('Information'));
     await tester.pumpAndSettle();

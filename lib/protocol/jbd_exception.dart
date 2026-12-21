@@ -42,3 +42,14 @@ class JbdStatusException implements Exception {
   String toString() =>
       'JbdStatusException: command 0x${command.toRadixString(16)}: $description';
 }
+
+class FactoryModeLockedException implements Exception {
+  FactoryModeLockedException(this.message, {this.rxHex = '', this.status});
+
+  final String message;
+  final String rxHex;
+  final int? status;
+
+  @override
+  String toString() => message;
+}

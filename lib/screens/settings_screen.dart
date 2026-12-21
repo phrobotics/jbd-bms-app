@@ -1,12 +1,19 @@
 import 'package:flutter/material.dart';
 
 import '../app_identity.dart';
+import '../services/bms_controller.dart';
 import '../services/theme_controller.dart';
+import '../widgets/diagnostic_report_card.dart';
 
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key, required this.themeController});
+  const SettingsScreen({
+    super.key,
+    required this.themeController,
+    required this.controller,
+  });
 
   final ThemeController themeController;
+  final BmsController controller;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +50,8 @@ class SettingsScreen extends StatelessWidget {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
+              const SizedBox(height: 12),
+              DiagnosticReportCard(store: controller.diagnostics),
             ],
           ),
         );
