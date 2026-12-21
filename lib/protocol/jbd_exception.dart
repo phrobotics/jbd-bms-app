@@ -33,6 +33,8 @@ class JbdStatusException implements Exception {
         return 'Checksum error';
       case 0x83:
         return 'Password pairing error';
+      case 0x84:
+        return 'Modification unsuccessful';
       default:
         return 'BMS returned status 0x${status.toRadixString(16).padLeft(2, '0')}';
     }

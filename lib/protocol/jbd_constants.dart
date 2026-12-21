@@ -20,6 +20,7 @@ class JbdConstants {
   static const int statusInvalid = 0x81;
   static const int statusChecksum = 0x82;
   static const int statusPassword = 0x83;
+  static const int statusModifyFailed = 0x84;
 
   static const int cmdBasicInfo = 0x03;
   static const int cmdCellVoltages = 0x04;

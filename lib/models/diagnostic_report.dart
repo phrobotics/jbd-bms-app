@@ -115,6 +115,8 @@ class DiagnosticReportStore extends ChangeNotifier {
         return 'The BMS returned 0x81 during ${entry.stage.code}. Factory mode or a password unlock is required. RX $rx.';
       case '0x83':
         return 'The BMS returned password error 0x83 during ${entry.stage.code}. RX $rx. Re-enter the 6-character password and retry factory mode.';
+      case '0x84':
+        return 'BMS rejected the command (0x84: modification unsuccessful) — likely locked by password/security or unsupported factory mode on this firmware.';
       case 'OK':
         return '${entry.stage.code} succeeded. ${entry.message} TX ${entry.txHex}. RX $rx.';
       default:

@@ -104,7 +104,7 @@ class _DiagnosticReportCardState extends State<DiagnosticReportCard> {
                   )
                 else
                   Text(
-                    'Write, factory-mode, timeout, checksum, and 0x80 events will appear here.',
+                    'Write, factory-mode, timeout, checksum, 0x80, and 0x84 events will appear here.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
               ],

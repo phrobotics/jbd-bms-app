@@ -290,7 +290,7 @@ class _ParametersScreenState extends State<ParametersScreen> {
     Future<bool> Function()? retry,
   }) async {
     if (ok || !controller.factoryUnlockRequired) return ok;
-    // Password is collected during the write when rx[2] == 0x80.
+    // Password is collected during the write when rx[2] is 0x80 or 0x84.
     if (controller.passwordPrompt != null) return false;
     final unlocked = await _promptPasswordUnlock(context);
     if (!unlocked || retry == null || !context.mounted) return false;
@@ -616,7 +616,7 @@ class _UnlockFactoryCard extends StatelessWidget {
               child: const Text('Clear BMS password'),
             ),
             Text(
-              'If factory mode returns 0x80, enter the 6-character BMS password. Default hint: 000000.',
+              'If factory mode returns 0x80 or 0x84, enter the BMS password. Default hint: 000000. Quick tries: 123456 / 1234 / 111111.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -652,14 +652,31 @@ class _PasswordUnlockDialogState extends State<_PasswordUnlockDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('Unlock Factory Mode'),
-      content: TextField(
-        controller: _password,
-        maxLength: 6,
-        obscureText: true,
-        decoration: const InputDecoration(
-          labelText: 'BMS password',
-          hintText: '000000',
-        ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _password,
+            maxLength: 6,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'BMS password',
+              hintText: '000000',
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final hint in const ['123456', '1234', '111111'])
+                ActionChip(
+                  label: Text(hint),
+                  onPressed: () => setState(() => _password.text = hint),
+                ),
+            ],
+          ),
+        ],
       ),
       actions: [
         TextButton(

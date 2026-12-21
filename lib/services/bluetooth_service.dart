@@ -248,9 +248,12 @@ class JbdBluetoothService {
         lastRxHex = frame.hex;
         lastRxStatus = frame.status;
         _responseController.add(frame);
-        if (frame.status == JbdConstants.statusError) {
+        if (frame.status == JbdConstants.statusError ||
+            frame.status == JbdConstants.statusModifyFailed) {
           errorStatus = true;
-          _log('RX ERROR 0x80 ${frame.hex}');
+          _log(
+            'RX ERROR 0x${frame.status.toRadixString(16).padLeft(2, '0')} ${frame.hex}',
+          );
         }
         final pending = _pending;
         if (pending != null &&
@@ -276,7 +279,8 @@ class JbdBluetoothService {
   bool _rawStatusIsError(List<int> value) {
     return value.length >= 3 &&
         value.first == JbdConstants.startByte &&
-        value[2] == JbdConstants.statusError;
+        (value[2] == JbdConstants.statusError ||
+            value[2] == JbdConstants.statusModifyFailed);
   }
 
   void logStep(String message) {

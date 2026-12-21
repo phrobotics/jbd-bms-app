@@ -91,6 +91,31 @@ void main() {
     expect(store.entries, isEmpty);
   });
 
+  test('panic analysis explains factory-mode status 0x84', () {
+    final store = DiagnosticReportStore();
+    store.add(
+      DiagnosticEntry(
+        timestamp: DateTime(2026, 12, 21, 9, 36),
+        stage: DiagnosticStage.enterFactory,
+        txHex: 'DD 5A 00 02 56 78 FF 30 77',
+        rxHex: 'DD 00 84 00 FF 7C 77',
+        errorCode: '0x84',
+        message: 'Could not enter factory mode',
+        snapshot: const BatterySnapshot(
+          cellMillivolts: [3300],
+          temperaturesC: [25.0],
+          protectionBits: 0,
+          protectionLabels: [],
+        ),
+      ),
+    );
+
+    expect(
+      store.analyzeLatest(),
+      'BMS rejected the command (0x84: modification unsuccessful) — likely locked by password/security or unsupported factory mode on this firmware.',
+    );
+  });
+
   test('parses documented basic info response', () {
     final bytes = _hex(
       'DD 03 00 1B 17 00 00 00 02 D0 03 E8 00 00 20 78 00 00 00 00 00 00 10 48 03 0F 02 0B 76 0B 82 FB FF 77',

@@ -56,7 +56,7 @@ class BmsController extends ChangeNotifier {
   bool factoryModeUnlocked = false;
   String? sessionPassword;
 
-  /// UI hook used to pause a write and collect the BMS password after rx[2] == 0x80.
+  /// UI hook used to pause a write and collect the BMS password after rx[2] is 0x80 or 0x84.
   Future<String?> Function()? passwordPrompt;
 
   StreamSubscription<List<JbdScanDevice>>? _scanSub;
@@ -630,12 +630,14 @@ class BmsController extends ChangeNotifier {
       writeError = error;
       writeStack = stack;
     } finally {
-      bluetooth.logStep('STEP C Exit factory mode: write 0x01 payload 28 28');
-      try {
-        await _exitFactoryMode(save: true);
-      } catch (error, stack) {
-        writeError ??= error;
-        writeStack ??= stack;
+      if (factoryModeUnlocked) {
+        bluetooth.logStep('STEP C Exit factory mode: write 0x01 payload 28 28');
+        try {
+          await _exitFactoryMode(save: true);
+        } catch (error, stack) {
+          writeError ??= error;
+          writeStack ??= stack;
+        }
       }
     }
 
@@ -676,9 +678,8 @@ class BmsController extends ChangeNotifier {
       message: _factoryEnterFailureMessage(enter),
     );
 
-    // rx[2] == 0x80 means the BMS rejected factory mode because it is password-locked.
-    if (_statusByte(enter) == JbdConstants.statusError ||
-        _isLockStatus(_statusByte(enter))) {
+    // rx[2] == 0x80 or 0x84 means the BMS rejected factory mode / is locked.
+    if (_isLockStatus(_statusByte(enter))) {
       var unlockPassword = password ?? sessionPassword;
       if (unlockPassword == null || unlockPassword.isEmpty) {
         statusMessage = 'BMS is password-locked. Enter the factory password.';
@@ -817,7 +818,8 @@ class BmsController extends ChangeNotifier {
   bool _isLockStatus(int status) {
     return status == JbdConstants.statusError ||
         status == JbdConstants.statusInvalid ||
-        status == JbdConstants.statusPassword;
+        status == JbdConstants.statusPassword ||
+        status == JbdConstants.statusModifyFailed;
   }
 
   void _recordResponseFailure({
@@ -912,8 +914,12 @@ class BmsController extends ChangeNotifier {
   }
 
   void _throwIfStatusError(JbdResponse response, String action) {
-    if (_statusByte(response) == JbdConstants.statusError) {
-      throw Exception('BMS returned error status 0x80 while trying to $action');
+    final status = _statusByte(response);
+    if (status == JbdConstants.statusError ||
+        status == JbdConstants.statusModifyFailed) {
+      throw Exception(
+        'BMS returned error status 0x${status.toRadixString(16)} while trying to $action',
+      );
     }
   }
 
@@ -971,7 +977,9 @@ class BmsController extends ChangeNotifier {
         }
       }
     } finally {
-      await _exitFactoryMode(save: false);
+      if (factoryModeUnlocked) {
+        await _exitFactoryMode(save: false);
+      }
     }
     return registers;
   }

@@ -15,7 +15,11 @@ class UartDebugEntry {
   String get line {
     if (label == 'STEP') return hex;
     if (hex.isEmpty) return label;
-    if (errorStatus) return '$label $hex  ERROR 0x80';
+    if (errorStatus) {
+      final parts = hex.split(' ').where((part) => part.isNotEmpty).toList();
+      final status = parts.length > 2 ? parts[2] : '80';
+      return '$label $hex  ERROR 0x$status';
+    }
     return '$label $hex';
   }
 }
