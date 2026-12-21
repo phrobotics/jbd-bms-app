@@ -10,6 +10,7 @@ import 'package:jbd_bms/screens/parameters_screen.dart';
 import 'package:jbd_bms/screens/realtime_screen.dart';
 import 'package:jbd_bms/services/bms_controller.dart';
 import 'package:jbd_bms/services/theme_controller.dart';
+import 'package:jbd_bms/services/widget_controller.dart' as widget_sync;
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -44,9 +45,17 @@ void main() {
     expect(find.text('Dark Mode'), findsOneWidget);
     expect(themeController.isDarkMode, isTrue);
 
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byKey(const Key('dark_mode_switch')));
     await tester.pumpAndSettle();
     expect(themeController.isDarkMode, isFalse);
+
+    await tester.scrollUntilVisible(
+      find.text('Home Screen Widget'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Home Screen Widget'), findsOneWidget);
+    expect(find.text('Pin to Home Screen'), findsOneWidget);
 
     final restored = ThemeController();
     await restored.load();
@@ -65,12 +74,14 @@ void main() {
       ..macAddress = 'AA:BB:CC:DD:EE:FF'
       ..hardwareVersion = 'SP16S';
     final themeController = ThemeController();
+    final widgetController = widget_sync.WidgetController();
 
     await tester.pumpWidget(
       MaterialApp(
         home: DashboardScreen(
           controller: controller,
           themeController: themeController,
+          widgetController: widgetController,
         ),
       ),
     );

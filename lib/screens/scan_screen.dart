@@ -5,6 +5,7 @@ import '../protocol/jbd_constants.dart';
 import '../services/bluetooth_service.dart';
 import '../services/bms_controller.dart';
 import '../services/theme_controller.dart';
+import '../services/widget_controller.dart';
 import 'dashboard_screen.dart';
 import 'settings_screen.dart';
 
@@ -13,10 +14,12 @@ class ScanScreen extends StatelessWidget {
     super.key,
     required this.controller,
     required this.themeController,
+    required this.widgetController,
   });
 
   final BmsController controller;
   final ThemeController themeController;
+  final WidgetController widgetController;
 
   @override
   Widget build(BuildContext context) {
@@ -41,6 +44,7 @@ class ScanScreen extends StatelessWidget {
                       builder: (_) => SettingsScreen(
                         themeController: themeController,
                         controller: controller,
+                        widgetController: widgetController,
                       ),
                     ),
                   );
@@ -129,6 +133,7 @@ class ScanScreen extends StatelessWidget {
           builder: (_) => DashboardScreen(
             controller: controller,
             themeController: themeController,
+            widgetController: widgetController,
           ),
         ),
       );

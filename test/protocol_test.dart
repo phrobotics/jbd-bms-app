@@ -12,10 +12,19 @@ import 'package:jbd_bms/protocol/jbd_checksum.dart';
 import 'package:jbd_bms/protocol/jbd_constants.dart';
 import 'package:jbd_bms/protocol/jbd_frame.dart';
 import 'package:jbd_bms/models/diagnostic_report.dart';
+import 'package:jbd_bms/models/widget_snapshot.dart';
 import 'package:jbd_bms/protocol/jbd_parameters.dart';
 import 'package:jbd_bms/protocol/jbd_password.dart';
+import 'package:jbd_bms/services/widget_settings.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   test('UART baud rate is 9600', () {
     expect(JbdConstants.uartBaudRate, 9600);
   });
@@ -115,6 +124,46 @@ void main() {
       'BMS rejected the command (0x84: modification unsuccessful) — likely locked by password/security or unsupported factory mode on this firmware.',
     );
   });
+
+  test(
+    'widget snapshot and settings persist for the home-screen widget',
+    () async {
+      final bytes = _hex(
+        'DD 03 00 1B 17 00 00 00 02 D0 03 E8 00 00 20 78 00 00 00 00 00 00 10 48 03 0F 02 0B 76 0B 82 FB FF 77',
+      );
+      final info = BasicInfo.fromResponse(JbdResponse.parse(bytes));
+      final snapshot = WidgetSnapshot.fromBasicInfo(
+        info,
+        connected: true,
+        deviceName: 'JBD-TEST',
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(1),
+      );
+
+      expect(snapshot.socPercent, info.socPercent);
+      expect(snapshot.charging, info.isCharging);
+      expect(
+        WidgetSnapshot.fromPrefs(snapshot.toPrefs()).voltageV,
+        snapshot.voltageV,
+      );
+
+      const settings = WidgetSettings(
+        theme: WidgetThemeStyle.translucent,
+        opacity: 0.7,
+        accentId: 'cyan',
+        layout: WidgetLayoutStyle.compact,
+        liveSync: true,
+        interval: WidgetUpdateInterval.seconds30,
+      );
+      await settings.save();
+      final prefs = await SharedPreferences.getInstance();
+      final restored = WidgetSettings.fromPrefs(prefs);
+      expect(restored.theme, WidgetThemeStyle.translucent);
+      expect(restored.accentId, 'cyan');
+      expect(restored.layout, WidgetLayoutStyle.compact);
+      expect(restored.liveSync, isTrue);
+      expect(restored.interval, WidgetUpdateInterval.seconds30);
+    },
+  );
 
   test('parses documented basic info response', () {
     final bytes = _hex(

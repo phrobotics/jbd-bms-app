@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_identity.dart';
 import '../services/bms_controller.dart';
 import '../services/theme_controller.dart';
+import '../services/widget_controller.dart';
 import 'information_screen.dart';
 import 'parameters_screen.dart';
 import 'realtime_screen.dart';
@@ -13,10 +14,12 @@ class DashboardScreen extends StatefulWidget {
     super.key,
     required this.controller,
     required this.themeController,
+    required this.widgetController,
   });
 
   final BmsController controller;
   final ThemeController themeController;
+  final WidgetController widgetController;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -43,6 +46,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       builder: (_) => SettingsScreen(
                         themeController: widget.themeController,
                         controller: widget.controller,
+                        widgetController: widget.widgetController,
                       ),
                     ),
                   );

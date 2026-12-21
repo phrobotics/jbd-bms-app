@@ -1,0 +1,244 @@
+package com.jbd.jbd_bms.widget
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.view.View
+import android.widget.RemoteViews
+import com.jbd.jbd_bms.MainActivity
+import com.jbd.jbd_bms.R
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class BmsWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+    ) {
+        for (id in appWidgetIds) {
+            updateWidget(context, appWidgetManager, id)
+        }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        updateWidget(context, appWidgetManager, appWidgetId)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == ACTION_REFRESH) {
+            WidgetBridge.requestRefresh("refreshRequested")
+            updateAll(context)
+        }
+    }
+
+    companion object {
+        const val ACTION_REFRESH = "com.jbd.jbd_bms.WIDGET_REFRESH"
+
+        fun updateAll(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(
+                ComponentName(context, BmsWidgetProvider::class.java),
+            )
+            for (id in ids) {
+                updateWidget(context, manager, id)
+            }
+        }
+
+        private fun updateWidget(
+            context: Context,
+            manager: AppWidgetManager,
+            widgetId: Int,
+        ) {
+            val data = WidgetStore.read(context)
+            val options = manager.getAppWidgetOptions(widgetId)
+            val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
+            val minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
+            val compactPref = WidgetStore.get(data, "layout", "detailed") == "compact"
+            val compact = compactPref || minWidth < 180 || minHeight < 120
+            val layout = if (compact) R.layout.widget_bms_compact else R.layout.widget_bms_detailed
+            val views = RemoteViews(context.packageName, layout)
+            bind(context, views, data, compact)
+            manager.updateAppWidget(widgetId, views)
+        }
+
+        private fun bind(
+            context: Context,
+            views: RemoteViews,
+            data: Map<String, String>,
+            compact: Boolean,
+        ) {
+            val connected = WidgetStore.flag(data, "connected", false)
+            val updatedMs = WidgetStore.get(data, "updated_ms", "0").toLongOrNull() ?: 0L
+            val stale = !connected || updatedMs <= 0L ||
+                System.currentTimeMillis() - updatedMs > 3 * 60 * 1000
+            val soc = WidgetStore.get(data, "soc", "0").toIntOrNull()?.coerceIn(0, 100) ?: 0
+            val charging = !stale && WidgetStore.flag(data, "charging", false)
+            val theme = WidgetStore.get(data, "theme", "dark")
+            val opacity = WidgetStore.get(data, "opacity", "0.92").toFloatOrNull() ?: 0.92f
+            val accent = parseColor(WidgetStore.get(data, "accent", "green"))
+            val light = theme == "light"
+            val fg = if (light) Color.parseColor("#122018") else Color.WHITE
+            val muted = if (light) Color.parseColor("#5B6B62") else Color.parseColor("#C5D0C8")
+            val socColor = when {
+                soc > 50 -> Color.parseColor("#22C55E")
+                soc >= 20 -> Color.parseColor("#F59E0B")
+                else -> Color.parseColor("#EF4444")
+            }
+
+            val bg = when (theme) {
+                "light" -> Color.parseColor("#F7FAF8")
+                "translucent" -> Color.parseColor("#101418")
+                else -> Color.parseColor("#12161C")
+            }
+            val bgAlpha = if (theme == "translucent") {
+                (opacity.coerceIn(0.35f, 1f) * 255).toInt()
+            } else {
+                242
+            }
+            views.setInt(R.id.widget_bg, "setColorFilter", bg)
+            views.setInt(R.id.widget_bg, "setImageAlpha", bgAlpha)
+            views.setInt(R.id.widget_refresh, "setColorFilter", muted)
+            views.setTextColor(R.id.widget_title, muted)
+            views.setTextColor(R.id.widget_soc, socColor)
+            views.setTextColor(R.id.widget_status, if (charging) accent else muted)
+            views.setTextViewText(
+                R.id.widget_title,
+                WidgetStore.get(data, "device", "PH B Pack"),
+            )
+            views.setTextViewText(R.id.widget_soc, if (stale) "--%" else "$soc%")
+            views.setTextViewText(
+                R.id.widget_status,
+                if (stale) "Disconnected / Tap to refresh"
+                else WidgetStore.get(data, "status", "Idle"),
+            )
+            views.setViewVisibility(
+                R.id.widget_charge_icon,
+                if (charging) View.VISIBLE else View.GONE,
+            )
+            views.setInt(R.id.widget_charge_icon, "setColorFilter", accent)
+
+            views.setViewVisibility(R.id.widget_progress_green, View.GONE)
+            views.setViewVisibility(R.id.widget_progress_amber, View.GONE)
+            views.setViewVisibility(R.id.widget_progress_red, View.GONE)
+            val progressId = when {
+                soc > 50 -> R.id.widget_progress_green
+                soc >= 20 -> R.id.widget_progress_amber
+                else -> R.id.widget_progress_red
+            }
+            views.setViewVisibility(progressId, View.VISIBLE)
+            views.setProgressBar(progressId, 100, if (stale) 0 else soc, false)
+
+            if (!compact) {
+                bindStat(
+                    views, R.id.widget_voltage, R.id.widget_voltage_label,
+                    WidgetStore.flag(data, "show_voltage"),
+                    "Voltage",
+                    if (stale) "--" else "${WidgetStore.get(data, "voltage", "--")} V",
+                    fg, muted,
+                )
+                bindStat(
+                    views, R.id.widget_current, R.id.widget_current_label,
+                    WidgetStore.flag(data, "show_current"),
+                    "Current",
+                    if (stale) "--" else "${WidgetStore.get(data, "current", "--")} A",
+                    fg, muted,
+                )
+                bindStat(
+                    views, R.id.widget_power, R.id.widget_power_label,
+                    WidgetStore.flag(data, "show_power"),
+                    "Power",
+                    if (stale) "--" else "${WidgetStore.get(data, "power", "--")} W",
+                    fg, muted,
+                )
+                bindStat(
+                    views, R.id.widget_temp, R.id.widget_temp_label,
+                    WidgetStore.flag(data, "show_temp"),
+                    "Temp",
+                    if (stale) "--" else {
+                        val temp = WidgetStore.get(data, "temp")
+                        if (temp.isEmpty()) "--" else "$temp °C"
+                    },
+                    fg, muted,
+                )
+            }
+
+            val showUpdated = WidgetStore.flag(data, "show_updated")
+            views.setViewVisibility(
+                R.id.widget_updated,
+                if (showUpdated) View.VISIBLE else View.GONE,
+            )
+            views.setTextColor(R.id.widget_updated, muted)
+            views.setTextViewText(
+                R.id.widget_updated,
+                when {
+                    stale -> "Disconnected / Tap to refresh"
+                    updatedMs <= 0L -> "Last updated --"
+                    else -> "Last updated ${formatTime(updatedMs)}"
+                },
+            )
+
+            val openApp = PendingIntent.getActivity(
+                context,
+                1,
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            views.setOnClickPendingIntent(R.id.widget_root, openApp)
+
+            val refresh = PendingIntent.getBroadcast(
+                context,
+                2,
+                Intent(context, BmsWidgetProvider::class.java).setAction(ACTION_REFRESH),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            views.setOnClickPendingIntent(R.id.widget_refresh, refresh)
+        }
+
+        private fun bindStat(
+            views: RemoteViews,
+            valueId: Int,
+            labelId: Int,
+            visible: Boolean,
+            label: String,
+            value: String,
+            fg: Int,
+            muted: Int,
+        ) {
+            val visibility = if (visible) View.VISIBLE else View.GONE
+            views.setViewVisibility(valueId, visibility)
+            views.setViewVisibility(labelId, visibility)
+            views.setTextViewText(labelId, label)
+            views.setTextViewText(valueId, value)
+            views.setTextColor(labelId, muted)
+            views.setTextColor(valueId, fg)
+        }
+
+        private fun parseColor(accentId: String): Int {
+            return when (accentId) {
+                "cyan" -> Color.parseColor("#06B6D4")
+                "blue" -> Color.parseColor("#3B82F6")
+                "amber" -> Color.parseColor("#F59E0B")
+                "violet" -> Color.parseColor("#8B5CF6")
+                else -> Color.parseColor("#1F8A4C")
+            }
+        }
+
+        private fun formatTime(ms: Long): String {
+            return SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(ms))
+        }
+    }
+}

@@ -18,17 +18,20 @@ import '../protocol/jbd_password.dart';
 import '../protocol/uart_debug_entry.dart';
 import 'bluetooth_service.dart';
 import 'permission_service.dart';
+import 'widget_controller.dart';
 
 class BmsController extends ChangeNotifier {
   BmsController({
     JbdBluetoothService? bluetooth,
     PermissionService? permissions,
+    this.widgets,
   }) : bluetooth = bluetooth ?? JbdBluetoothService(),
        permissions = permissions ?? PermissionService();
 
   final JbdBluetoothService bluetooth;
   final PermissionService permissions;
   final DiagnosticReportStore diagnostics = DiagnosticReportStore();
+  WidgetController? widgets;
 
   final List<JbdScanDevice> devices = [];
   final List<String> logs = [];
@@ -190,6 +193,7 @@ class BmsController extends ChangeNotifier {
     sessionPassword = null;
     statusMessage = 'Disconnected';
     notifyListeners();
+    await widgets?.publishDisconnected();
   }
 
   Future<void> refresh() {
@@ -221,8 +225,16 @@ class BmsController extends ChangeNotifier {
       );
       cellVoltages = CellVoltages.fromResponse(cellResponse);
       lastError = null;
+      await widgets?.publishFromBms(
+        basicInfo,
+        connected: isConnected,
+        deviceName: deviceName,
+      );
     } catch (error) {
       lastError = error.toString();
+      if (!isConnected) {
+        await widgets?.publishDisconnected();
+      }
     }
     notifyListeners();
   }

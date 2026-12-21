@@ -3,17 +3,21 @@ import 'package:flutter/material.dart';
 import '../app_identity.dart';
 import '../services/bms_controller.dart';
 import '../services/theme_controller.dart';
+import '../services/widget_controller.dart';
 import '../widgets/diagnostic_report_card.dart';
+import '../widgets/widget_settings_section.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
     super.key,
     required this.themeController,
     required this.controller,
+    required this.widgetController,
   });
 
   final ThemeController themeController;
   final BmsController controller;
+  final WidgetController widgetController;
 
   @override
   Widget build(BuildContext context) {
@@ -27,6 +31,7 @@ class SettingsScreen extends StatelessWidget {
             children: [
               Card(
                 child: SwitchListTile(
+                  key: const Key('dark_mode_switch'),
                   title: const Text('Dark Mode'),
                   subtitle: Text(
                     themeController.isDarkMode
@@ -50,6 +55,8 @@ class SettingsScreen extends StatelessWidget {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
+              const SizedBox(height: 12),
+              WidgetSettingsSection(controller: widgetController),
               const SizedBox(height: 12),
               DiagnosticReportCard(store: controller.diagnostics),
             ],
