@@ -6,6 +6,7 @@ import '../models/basic_info.dart';
 import '../models/battery_chemistry.dart';
 import '../models/bms_parameters.dart';
 import '../models/cell_voltages.dart';
+import '../models/connection_mode.dart';
 import '../models/diagnostic_report.dart';
 import '../models/factory_defaults.dart';
 import '../models/mos_control.dart';
@@ -17,18 +18,23 @@ import '../protocol/jbd_parameters.dart';
 import '../protocol/jbd_password.dart';
 import '../protocol/uart_debug_entry.dart';
 import 'bluetooth_service.dart';
+import 'jbd_transport.dart';
 import 'permission_service.dart';
+import 'usb_serial_service.dart';
 import 'widget_controller.dart';
 
 class BmsController extends ChangeNotifier {
   BmsController({
     JbdBluetoothService? bluetooth,
+    JbdUsbSerialService? usb,
     PermissionService? permissions,
     this.widgets,
   }) : bluetooth = bluetooth ?? JbdBluetoothService(),
+       usb = usb ?? JbdUsbSerialService(),
        permissions = permissions ?? PermissionService();
 
   final JbdBluetoothService bluetooth;
+  final JbdUsbSerialService usb;
   final PermissionService permissions;
   final DiagnosticReportStore diagnostics = DiagnosticReportStore();
   WidgetController? widgets;
@@ -58,20 +64,39 @@ class BmsController extends ChangeNotifier {
   bool factoryUnlockRequired = false;
   bool factoryModeUnlocked = false;
   bool uartDirectConnectRequired = false;
+  bool uartBannerDismissed = false;
+  BmsLinkMode connectionMode = BmsLinkMode.ble;
+  int? lastFactoryStatus;
   String? sessionPassword;
+  List<JbdUsbDeviceInfo> usbDevices = [];
 
   /// UI hook used to pause a write and collect the BMS password after auto-try fails.
   Future<String?> Function()? passwordPrompt;
 
   StreamSubscription<List<JbdScanDevice>>? _scanSub;
-  StreamSubscription<String>? _logSub;
-  StreamSubscription<UartDebugEntry>? _packetSub;
+  StreamSubscription<String>? _bleLogSub;
+  StreamSubscription<String>? _usbLogSub;
+  StreamSubscription<UartDebugEntry>? _blePacketSub;
+  StreamSubscription<UartDebugEntry>? _usbPacketSub;
   Timer? _pollTimer;
   Future<void>? _refreshFuture;
   int _pollPauseCount = 0;
 
-  bool get isConnected => bluetooth.isConnected;
+  JbdTransport get transport =>
+      connectionMode == BmsLinkMode.usb ? usb : bluetooth;
+
+  bool get isConnected => transport.isConnected;
   bool get savingToBms => writingParameters || resetting || unlockingFactory;
+  bool get usbSupported => usb.isSupported;
+
+  BmsLinkStatus get linkStatus {
+    if (usb.permissionNeeded && connectionMode == BmsLinkMode.usb) {
+      return BmsLinkStatus.permissionNeeded;
+    }
+    if (usb.isConnected) return BmsLinkStatus.connectedUsb;
+    if (bluetooth.isConnected) return BmsLinkStatus.connectedBle;
+    return BmsLinkStatus.disconnected;
+  }
 
   int get cellCount {
     final configured = parameters?.cellCount ?? 0;
@@ -91,20 +116,27 @@ class BmsController extends ChangeNotifier {
       : 'JBD UART V4';
 
   Future<void> initialize() async {
-    _logSub ??= bluetooth.logs.listen((line) {
-      logs.insert(0, line);
-      if (logs.length > 80) {
-        logs.removeLast();
-      }
-      notifyListeners();
-    });
-    _packetSub ??= bluetooth.packets.listen((entry) {
-      uartDebugLog.add(entry);
-      while (uartDebugLog.where((item) => item.isPacket).length > 40) {
-        uartDebugLog.removeAt(0);
-      }
-      notifyListeners();
-    });
+    _bleLogSub ??= bluetooth.logs.listen(_appendLog);
+    _usbLogSub ??= usb.logs.listen(_appendLog);
+    _blePacketSub ??= bluetooth.packets.listen(_appendPacket);
+    _usbPacketSub ??= usb.packets.listen(_appendPacket);
+    await usb.startWatching();
+  }
+
+  void _appendLog(String line) {
+    logs.insert(0, line);
+    if (logs.length > 80) {
+      logs.removeLast();
+    }
+    notifyListeners();
+  }
+
+  void _appendPacket(UartDebugEntry entry) {
+    uartDebugLog.add(entry);
+    while (uartDebugLog.where((item) => item.isPacket).length > 40) {
+      uartDebugLog.removeAt(0);
+    }
+    notifyListeners();
   }
 
   Future<bool> startScan() async {
@@ -149,14 +181,37 @@ class BmsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setConnectionMode(BmsLinkMode mode) async {
+    if (connectionMode == mode) return;
+    if (isConnected) {
+      await disconnect();
+    }
+    connectionMode = mode;
+    lastError = null;
+    statusMessage = mode == BmsLinkMode.usb
+        ? 'USB-OTG mode. Plug in a USB-to-UART adapter.'
+        : 'Bluetooth mode. Scan for a JBD BMS.';
+    notifyListeners();
+    if (mode == BmsLinkMode.usb) {
+      await refreshUsbDevices();
+    }
+  }
+
+  Future<void> refreshUsbDevices() async {
+    usbDevices = await usb.listDevices();
+    notifyListeners();
+  }
+
   Future<void> connect(JbdScanDevice scanDevice) async {
     connecting = true;
     lastError = null;
+    connectionMode = BmsLinkMode.ble;
     statusMessage = 'Connecting to ${scanDevice.name}...';
     notifyListeners();
 
     try {
       await stopScan();
+      await usb.disconnect();
       await bluetooth.connect(scanDevice.device);
       deviceName = scanDevice.name;
       macAddress = scanDevice.id;
@@ -175,12 +230,58 @@ class BmsController extends ChangeNotifier {
     }
   }
 
+  Future<bool> connectUsb({int? deviceId}) async {
+    connecting = true;
+    lastError = null;
+    connectionMode = BmsLinkMode.usb;
+    statusMessage = 'Connecting over USB-OTG...';
+    notifyListeners();
+
+    try {
+      await stopScan();
+      await bluetooth.disconnect();
+      await usb.connect(deviceId: deviceId);
+      deviceName = usb.connectedName ?? 'USB UART';
+      macAddress = 'USB-OTG';
+      await refresh();
+      await readHardwareVersion();
+      await readParameters();
+      _startPolling();
+      statusMessage = 'Connected via USB';
+      uartDirectConnectRequired = false;
+      uartBannerDismissed = false;
+      return true;
+    } catch (error) {
+      lastError = error.toString();
+      statusMessage = usb.permissionNeeded
+          ? 'Permission Needed'
+          : 'USB connection failed';
+      await usb.disconnect();
+      return false;
+    } finally {
+      connecting = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> switchToUsbOtg() async {
+    uartBannerDismissed = true;
+    await setConnectionMode(BmsLinkMode.usb);
+    return connectUsb();
+  }
+
+  void dismissUartBanner() {
+    uartBannerDismissed = true;
+    notifyListeners();
+  }
+
   Future<void> disconnect() async {
     _pollPauseCount = 0;
     _pollTimer?.cancel();
     _pollTimer = null;
     polling = false;
     await bluetooth.disconnect();
+    await usb.disconnect();
     basicInfo = null;
     cellVoltages = null;
     parameters = null;
@@ -192,6 +293,8 @@ class BmsController extends ChangeNotifier {
     factoryUnlockRequired = false;
     factoryModeUnlocked = false;
     uartDirectConnectRequired = false;
+    uartBannerDismissed = false;
+    lastFactoryStatus = null;
     sessionPassword = null;
     statusMessage = 'Disconnected';
     notifyListeners();
@@ -217,12 +320,12 @@ class BmsController extends ChangeNotifier {
   Future<void> _refreshBody() async {
     if (!isConnected) return;
     try {
-      final infoResponse = await bluetooth.send(
+      final infoResponse = await transport.send(
         JbdRequest.read(JbdConstants.cmdBasicInfo),
       );
       basicInfo = BasicInfo.fromResponse(infoResponse);
 
-      final cellResponse = await bluetooth.send(
+      final cellResponse = await transport.send(
         JbdRequest.read(JbdConstants.cmdCellVoltages),
       );
       cellVoltages = CellVoltages.fromResponse(cellResponse);
@@ -263,7 +366,7 @@ class BmsController extends ChangeNotifier {
   Future<void> readHardwareVersion() async {
     if (!isConnected) return;
     try {
-      final response = await bluetooth.send(
+      final response = await transport.send(
         JbdRequest.read(JbdConstants.cmdHardwareVersion),
       );
       if (response.isOk && response.data.isNotEmpty) {
@@ -480,7 +583,7 @@ class BmsController extends ChangeNotifier {
     statusMessage = action.label;
     notifyListeners();
     try {
-      final response = await bluetooth.send(MosControl.request(action));
+      final response = await transport.send(MosControl.request(action));
       final result = MosControl.fromResponse(response, action);
       if (!result.success) {
         throw Exception(
@@ -644,14 +747,14 @@ class BmsController extends ChangeNotifier {
 
     try {
       await _enterFactoryMode(password: sessionPassword);
-      bluetooth.logStep('STEP B Write EEPROM parameters sequentially');
+      transport.logStep('STEP B Write EEPROM parameters sequentially');
       await _writeProfileViaRegisters(profile);
     } catch (error, stack) {
       writeError = error;
       writeStack = stack;
     } finally {
       if (factoryModeUnlocked) {
-        bluetooth.logStep('STEP C Exit factory mode: write 0x01 payload 28 28');
+        transport.logStep('STEP C Exit factory mode: write 0x01 payload 28 28');
         try {
           await _exitFactoryMode(save: true);
         } catch (error, stack) {
@@ -667,19 +770,21 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<void> _prepareFactoryMode() async {
-    await bluetooth.waitUntilIdle();
+    await transport.waitUntilIdle();
     await Future<void>.delayed(JbdConstants.factoryPrepareDelay);
-    bluetooth.flushRx();
+    transport.flushRx();
   }
 
   Future<void> _enterFactoryMode({String? password}) async {
     uartDirectConnectRequired = false;
-    bluetooth.logStep(
+    uartBannerDismissed = false;
+    transport.logStep(
       'STEP A Unlock password with 0x06 before factory mode / EEPROM writes',
     );
     await _unlockBeforeFactory(password: password);
 
     var enter = await _sendEnterFactory();
+    lastFactoryStatus = _statusByte(enter);
     if (_statusByte(enter) == JbdConstants.statusOk) {
       factoryModeUnlocked = true;
       factoryUnlockRequired = false;
@@ -702,6 +807,7 @@ class BmsController extends ChangeNotifier {
         final unlocked = await _tryUnlockPassword(typedPassword);
         if (unlocked) {
           enter = await _sendEnterFactory();
+          lastFactoryStatus = _statusByte(enter);
           if (_statusByte(enter) == JbdConstants.statusOk) {
             factoryModeUnlocked = true;
             factoryUnlockRequired = false;
@@ -720,13 +826,14 @@ class BmsController extends ChangeNotifier {
       factoryUnlockRequired = true;
       if (_statusByte(enter) == JbdConstants.statusModifyFailed) {
         uartDirectConnectRequired = true;
-        bluetooth.logStep(JbdPassword.usbUartFallbackPrompt);
+        uartBannerDismissed = false;
+        transport.logStep(JbdPassword.usbUartFallbackPrompt);
       }
       throw FactoryModeLockedException(
         uartDirectConnectRequired
             ? JbdPassword.usbUartFallbackPrompt
             : _factoryEnterFailureMessage(enter),
-        rxHex: bluetooth.lastRxHex,
+        rxHex: transport.lastRxHex,
         status: _statusByte(enter),
       );
     }
@@ -736,7 +843,7 @@ class BmsController extends ChangeNotifier {
 
   Future<JbdResponse> _sendEnterFactory() async {
     await _prepareFactoryMode();
-    bluetooth.logStep(
+    transport.logStep(
       'STEP A Enter factory mode: write 0x00 payload 56 78 TX DD 5A 00 02 56 78 FF 30 77',
     );
     try {
@@ -758,7 +865,7 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<bool> _autoTryDefaultPasswords({String? skip}) async {
-    bluetooth.logStep(
+    transport.logStep(
       'AUTO_TRY default passwords: 000000, 123456, 1234, 111111, blank/clear',
     );
     for (final candidate in JbdPassword.autoTryPasswords) {
@@ -787,14 +894,14 @@ class BmsController extends ChangeNotifier {
           ? 'raw DD 5A 06 07 06 + 6 numeric bytes'
           : 'fallback DD 5A 06 06 + 6 ASCII';
       await _prepareFactoryMode();
-      bluetooth.logStep(
+      transport.logStep(
         'UNLOCK_PASSWORD write 0x06 ($format) password=$label TX ${request.hex}',
       );
       try {
         final response = await _sendWrite(request);
         if (_statusByte(response) == JbdConstants.statusOk) {
           sessionPassword = password;
-          bluetooth.logStep(
+          transport.logStep(
             'UNLOCK_PASSWORD accepted with $format password=$label',
           );
           return true;
@@ -803,11 +910,11 @@ class BmsController extends ChangeNotifier {
           stage: DiagnosticStage.unlockPassword,
           response: response,
           message:
-              'Password unlock failed with $format password=$label status 0x${_statusByte(response).toRadixString(16).padLeft(2, '0')}. RX ${bluetooth.lastRxHex}',
+              'Password unlock failed with $format password=$label status 0x${_statusByte(response).toRadixString(16).padLeft(2, '0')}. RX ${transport.lastRxHex}',
         );
       } catch (error) {
         _recordFailure(stage: DiagnosticStage.unlockPassword, error: error);
-        bluetooth.logStep(
+        transport.logStep(
           'UNLOCK_PASSWORD $format password=$label failed: $error',
         );
       }
@@ -817,41 +924,41 @@ class BmsController extends ChangeNotifier {
 
   Future<bool> _tryClearPasswordUnlock() async {
     await _prepareFactoryMode();
-    bluetooth.logStep(
+    transport.logStep(
       'UNLOCK_PASSWORD blank/clear: write 0x09 payload J1B2D4 TX ${JbdPassword.clearPasswordRequest().hex}',
     );
     try {
       final response = await _sendWrite(JbdPassword.clearPasswordRequest());
       if (_statusByte(response) == JbdConstants.statusOk) {
         sessionPassword = JbdPassword.blankPassword;
-        bluetooth.logStep('UNLOCK_PASSWORD clear-password command accepted');
+        transport.logStep('UNLOCK_PASSWORD clear-password command accepted');
         return true;
       }
       _recordResponseFailure(
         stage: DiagnosticStage.unlockPassword,
         response: response,
         message:
-            'Clear password failed with status 0x${_statusByte(response).toRadixString(16).padLeft(2, '0')}. RX ${bluetooth.lastRxHex}',
+            'Clear password failed with status 0x${_statusByte(response).toRadixString(16).padLeft(2, '0')}. RX ${transport.lastRxHex}',
       );
     } catch (error) {
       _recordFailure(stage: DiagnosticStage.unlockPassword, error: error);
-      bluetooth.logStep('UNLOCK_PASSWORD clear-password failed: $error');
+      transport.logStep('UNLOCK_PASSWORD clear-password failed: $error');
     }
     return false;
   }
 
   Future<void> _clearPasswordAfterUnlock() async {
-    bluetooth.logStep('Clear password: write 0x09 payload J1B2D4');
+    transport.logStep('Clear password: write 0x09 payload J1B2D4');
     final response = await _sendWrite(JbdPassword.clearPasswordRequest());
     if (!response.isOk) {
       _recordResponseFailure(
         stage: DiagnosticStage.unlockPassword,
         response: response,
         message:
-            'Clear password failed with status 0x${response.status.toRadixString(16)}. RX ${bluetooth.lastRxHex}',
+            'Clear password failed with status 0x${response.status.toRadixString(16)}. RX ${transport.lastRxHex}',
       );
       throw Exception(
-        'Could not clear BMS password. RX ${bluetooth.lastRxHex.isEmpty ? '--' : bluetooth.lastRxHex}',
+        'Could not clear BMS password. RX ${transport.lastRxHex.isEmpty ? '--' : transport.lastRxHex}',
       );
     }
     sessionPassword = null;
@@ -870,10 +977,10 @@ class BmsController extends ChangeNotifier {
           stage: DiagnosticStage.exitFactory,
           response: exit,
           message:
-              'Could not exit factory mode. RX ${bluetooth.lastRxHex} status=0x${exit.status.toRadixString(16)}',
+              'Could not exit factory mode. RX ${transport.lastRxHex} status=0x${exit.status.toRadixString(16)}',
         );
         throw Exception(
-          'Could not ${save ? 'save' : 'exit'} factory default settings. RX ${bluetooth.lastRxHex}',
+          'Could not ${save ? 'save' : 'exit'} factory default settings. RX ${transport.lastRxHex}',
         );
       }
     } catch (error) {
@@ -889,7 +996,7 @@ class BmsController extends ChangeNotifier {
 
   String _factoryEnterFailureMessage(JbdResponse response) {
     final status = _statusByte(response);
-    final rx = bluetooth.lastRxHex.isEmpty ? response.hex : bluetooth.lastRxHex;
+    final rx = transport.lastRxHex.isEmpty ? response.hex : transport.lastRxHex;
     final statusByte = rx
         .split(' ')
         .where((part) => part.isNotEmpty)
@@ -919,8 +1026,8 @@ class BmsController extends ChangeNotifier {
       DiagnosticEntry(
         timestamp: DateTime.now(),
         stage: stage,
-        txHex: bluetooth.lastTxHex,
-        rxHex: bluetooth.lastRxHex.isEmpty ? response.hex : bluetooth.lastRxHex,
+        txHex: transport.lastTxHex,
+        rxHex: transport.lastRxHex.isEmpty ? response.hex : transport.lastRxHex,
         errorCode:
             '0x${_statusByte(response).toRadixString(16).padLeft(2, '0').toUpperCase()}',
         message: message,
@@ -942,8 +1049,8 @@ class BmsController extends ChangeNotifier {
       DiagnosticEntry(
         timestamp: DateTime.now(),
         stage: stage,
-        txHex: bluetooth.lastTxHex,
-        rxHex: bluetooth.lastRxHex,
+        txHex: transport.lastTxHex,
+        rxHex: transport.lastRxHex,
         errorCode: errorCode,
         message: text,
         snapshot: _snapshot(),
@@ -985,10 +1092,10 @@ class BmsController extends ChangeNotifier {
             stage: DiagnosticStage.writeReg,
             response: response,
             message:
-                'Failed to write register 0x${address.toRadixString(16)}. RX ${bluetooth.lastRxHex}',
+                'Failed to write register 0x${address.toRadixString(16)}. RX ${transport.lastRxHex}',
           );
           throw Exception(
-            'Failed to write register 0x${address.toRadixString(16)}. RX ${bluetooth.lastRxHex}',
+            'Failed to write register 0x${address.toRadixString(16)}. RX ${transport.lastRxHex}',
           );
         }
       } catch (error) {
@@ -1012,7 +1119,7 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<JbdResponse> _sendWrite(JbdRequest request) async {
-    final response = await bluetooth.send(request);
+    final response = await transport.send(request);
     await Future<void>.delayed(JbdConstants.writeGap);
     return response;
   }
@@ -1032,7 +1139,7 @@ class BmsController extends ChangeNotifier {
     const starts = [0, 8, 16, 24, 32, 38];
     const counts = [8, 8, 8, 8, 6, 2];
     for (var i = 0; i < starts.length; i++) {
-      final response = await bluetooth.send(
+      final response = await transport.send(
         JbdParameterCodec.readFa(starts[i], counts[i]),
       );
       registers.addAll(JbdParameterCodec.parseFaBlock(response));
@@ -1050,7 +1157,7 @@ class BmsController extends ChangeNotifier {
     try {
       for (final address in JbdParameterCodec.readableRegisters) {
         try {
-          final response = await bluetooth.send(
+          final response = await transport.send(
             JbdParameterCodec.readRegister(address),
           );
           registers[address] = JbdParameterCodec.parseRegisterValue(
@@ -1076,7 +1183,7 @@ class BmsController extends ChangeNotifier {
     JbdRequest request,
     ParameterResetStep step,
   ) async {
-    final response = await bluetooth.send(request);
+    final response = await transport.send(request);
     return ParameterReset.fromResponse(response, step);
   }
 
@@ -1102,7 +1209,7 @@ class BmsController extends ChangeNotifier {
         await inFlight;
       } catch (_) {}
     }
-    await bluetooth.waitUntilIdle();
+    await transport.waitUntilIdle();
   }
 
   void _endExclusiveUart() {
@@ -1135,10 +1242,13 @@ class BmsController extends ChangeNotifier {
   void dispose() {
     _pollTimer?.cancel();
     _scanSub?.cancel();
-    _logSub?.cancel();
-    _packetSub?.cancel();
+    _bleLogSub?.cancel();
+    _usbLogSub?.cancel();
+    _blePacketSub?.cancel();
+    _usbPacketSub?.cancel();
     diagnostics.dispose();
     bluetooth.dispose();
+    usb.dispose();
     super.dispose();
   }
 }

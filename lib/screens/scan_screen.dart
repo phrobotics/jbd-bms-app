@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../app_identity.dart';
+import '../models/connection_mode.dart';
 import '../protocol/jbd_constants.dart';
 import '../services/bluetooth_service.dart';
 import '../services/bms_controller.dart';
 import '../services/theme_controller.dart';
 import '../services/widget_controller.dart';
+import '../widgets/connection_mode_switcher.dart';
 import 'dashboard_screen.dart';
 import 'settings_screen.dart';
 
@@ -26,6 +28,7 @@ class ScanScreen extends StatelessWidget {
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {
+        final usbMode = controller.connectionMode == BmsLinkMode.usb;
         return Scaffold(
           appBar: AppBar(
             title: const Text(AppIdentity.name),
@@ -55,7 +58,33 @@ class ScanScreen extends StatelessWidget {
           ),
           body: Column(
             children: [
-              _Header(controller: controller),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'UART V4  •  ${JbdConstants.uartBaudRate} bps 8N1',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 12),
+                        ConnectionModeSwitcher(controller: controller),
+                        const SizedBox(height: 8),
+                        Text(
+                          controller.statusMessage ??
+                              (usbMode
+                                  ? 'Plug in a USB-to-UART adapter, then connect.'
+                                  : 'Scan for a JBD / Xiaoxiang Bluetooth module, then connect.'),
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
               if (controller.lastError != null)
                 _ErrorBanner(
                   message: controller.lastError!,
@@ -64,129 +93,196 @@ class ScanScreen extends StatelessWidget {
                       : null,
                 ),
               Expanded(
-                child: controller.devices.isEmpty
-                    ? _EmptyState(scanning: controller.scanning)
-                    : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                        itemCount: controller.devices.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
-                        itemBuilder: (context, index) {
-                          final device = controller.devices[index];
-                          return Card(
-                            child: ListTile(
-                              leading: Icon(
-                                device.likelyBms
-                                    ? Icons.battery_charging_full
-                                    : Icons.bluetooth,
-                                color: device.likelyBms
-                                    ? Theme.of(context).colorScheme.primary
-                                    : null,
-                              ),
-                              title: Text(device.name),
-                              subtitle: Text(
-                                '${device.id}  •  ${device.rssi} dBm'
-                                '${device.likelyBms ? '  •  likely BMS' : ''}',
-                              ),
-                              trailing: controller.connecting
-                                  ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.chevron_right),
-                              onTap: controller.connecting
-                                  ? null
-                                  : () => _connect(context, device),
-                            ),
-                          );
-                        },
+                child: usbMode
+                    ? _UsbDeviceList(
+                        controller: controller,
+                        onConnect: (deviceId) =>
+                            _connectUsb(context, deviceId: deviceId),
+                      )
+                    : _BleDeviceList(
+                        controller: controller,
+                        onConnect: (device) => _connectBle(context, device),
                       ),
               ),
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: controller.scanning || controller.connecting
-                ? null
-                : controller.startScan,
-            icon: controller.scanning
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.bluetooth_searching),
-            label: Text(controller.scanning ? 'Scanning' : 'Scan'),
-          ),
+          floatingActionButton: usbMode
+              ? FloatingActionButton.extended(
+                  onPressed: controller.connecting
+                      ? null
+                      : () => _connectUsb(context),
+                  icon: controller.connecting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.usb),
+                  label: Text(
+                    controller.connecting ? 'Connecting' : 'Connect USB',
+                  ),
+                )
+              : FloatingActionButton.extended(
+                  onPressed: controller.scanning || controller.connecting
+                      ? null
+                      : controller.startScan,
+                  icon: controller.scanning
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.bluetooth_searching),
+                  label: Text(controller.scanning ? 'Scanning' : 'Scan'),
+                ),
         );
       },
     );
   }
 
-  Future<void> _connect(BuildContext context, JbdScanDevice device) async {
+  Future<void> _connectBle(BuildContext context, JbdScanDevice device) async {
     await controller.connect(device);
     if (!context.mounted) return;
-    if (controller.isConnected) {
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => DashboardScreen(
-            controller: controller,
-            themeController: themeController,
-            widgetController: widgetController,
-          ),
+    await _openDashboardIfConnected(context);
+  }
+
+  Future<void> _connectUsb(BuildContext context, {int? deviceId}) async {
+    await controller.connectUsb(deviceId: deviceId);
+    if (!context.mounted) return;
+    await _openDashboardIfConnected(context);
+  }
+
+  Future<void> _openDashboardIfConnected(BuildContext context) async {
+    if (!controller.isConnected) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DashboardScreen(
+          controller: controller,
+          themeController: themeController,
+          widgetController: widgetController,
         ),
-      );
-      await controller.disconnect();
-    }
+      ),
+    );
+    await controller.disconnect();
   }
 }
 
-class _Header extends StatelessWidget {
-  const _Header({required this.controller});
+class _BleDeviceList extends StatelessWidget {
+  const _BleDeviceList({required this.controller, required this.onConnect});
 
   final BmsController controller;
+  final ValueChanged<JbdScanDevice> onConnect;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'UART V4  •  ${JbdConstants.uartBaudRate} bps 8N1',
-            style: Theme.of(context).textTheme.titleMedium,
+    if (controller.devices.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Text(
+            controller.scanning
+                ? 'Looking for nearby Bluetooth devices...'
+                : 'No devices yet. Tap Scan and allow Bluetooth and location.',
+            textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 4),
-          Text(
-            controller.statusMessage ??
-                'Scan for a JBD / Xiaoxiang Bluetooth module, then connect.',
-            style: Theme.of(context).textTheme.bodyMedium,
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+      itemCount: controller.devices.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final device = controller.devices[index];
+        return Card(
+          child: ListTile(
+            leading: Icon(
+              device.likelyBms ? Icons.battery_charging_full : Icons.bluetooth,
+              color: device.likelyBms
+                  ? Theme.of(context).colorScheme.primary
+                  : null,
+            ),
+            title: Text(device.name),
+            subtitle: Text(
+              '${device.id}  •  ${device.rssi} dBm'
+              '${device.likelyBms ? '  •  likely BMS' : ''}',
+            ),
+            trailing: controller.connecting
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.chevron_right),
+            onTap: controller.connecting ? null : () => onConnect(device),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
 
-class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.scanning});
+class _UsbDeviceList extends StatelessWidget {
+  const _UsbDeviceList({required this.controller, required this.onConnect});
 
-  final bool scanning;
+  final BmsController controller;
+  final ValueChanged<int> onConnect;
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Text(
-          scanning
-              ? 'Looking for nearby Bluetooth devices...'
-              : 'No devices yet. Tap Scan and allow Bluetooth and location.',
-          textAlign: TextAlign.center,
+    if (!controller.usbSupported) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: Text(
+            'USB-OTG serial is available on Android phones.',
+            textAlign: TextAlign.center,
+          ),
         ),
-      ),
+      );
+    }
+
+    if (controller.usbDevices.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'No USB-to-UART adapter detected. Plug in a CH340, CP2102, FTDI, or PL2303 cable.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: controller.refreshUsbDevices,
+                child: const Text('Refresh USB devices'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+      itemCount: controller.usbDevices.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final device = controller.usbDevices[index];
+        return Card(
+          child: ListTile(
+            leading: const Icon(Icons.usb),
+            title: Text(device.name),
+            subtitle: Text(device.idLabel),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: controller.connecting
+                ? null
+                : () => onConnect(device.deviceId),
+          ),
+        );
+      },
     );
   }
 }

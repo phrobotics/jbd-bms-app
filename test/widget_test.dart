@@ -108,14 +108,17 @@ void main() {
 
     expect(find.text('UART Read'), findsOneWidget);
     expect(find.text('UART Write'), findsOneWidget);
-    expect(find.text('Unlock Factory Mode / Password'), findsOneWidget);
-    expect(find.text('Battery Type'), findsOneWidget);
+    expect(find.text('Password & Factory Mode'), findsOneWidget);
+    expect(find.text('Battery Chemistry'), findsOneWidget);
+    expect(find.text('LFP (3.65V)'), findsOneWidget);
+    expect(find.text('NMC (4.20V)'), findsOneWidget);
 
     controller.uartDirectConnectRequired = true;
+    controller.uartBannerDismissed = false;
     controller.notifyListeners();
     await tester.pumpAndSettle();
-    expect(find.text('Connect via USB-to-UART (OTG)'), findsOneWidget);
-    expect(find.textContaining('USB-to-UART adapter (OTG)'), findsOneWidget);
+    expect(find.text('0x84: Rejected. Switch to USB-OTG.'), findsWidgets);
+    expect(find.text('Switch to USB-OTG'), findsWidgets);
     controller.uartDirectConnectRequired = false;
     controller.notifyListeners();
     await tester.pumpAndSettle();
@@ -167,13 +170,11 @@ void main() {
     );
     expect(debugLog, findsOneWidget);
 
-    final panicReport = find.textContaining('Panic / Write Report');
-    await tester.scrollUntilVisible(
-      panicReport,
-      300,
-      scrollable: parametersScrollable,
-    );
-    expect(panicReport, findsOneWidget);
+    await tester.tap(find.byTooltip('Panic / Write Report'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Panic / Write Report'), findsOneWidget);
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Information'));
     await tester.pumpAndSettle();

@@ -7,6 +7,7 @@ import '../protocol/jbd_constants.dart';
 import '../protocol/jbd_exception.dart';
 import '../protocol/jbd_frame.dart';
 import '../protocol/uart_debug_entry.dart';
+import 'jbd_transport.dart';
 
 class JbdScanDevice {
   const JbdScanDevice({
@@ -28,7 +29,7 @@ class JbdScanDevice {
 ///
 /// The BMS UART runs at [JbdConstants.uartBaudRate] bps. The Bluetooth module
 /// exposes that UART as GATT service FF00, notify FF01, write FF02.
-class JbdBluetoothService {
+class JbdBluetoothService implements JbdTransport {
   JbdBluetoothService();
 
   final _assembler = JbdFrameAssembler();
@@ -46,22 +47,29 @@ class JbdBluetoothService {
   Future<void> _uartQueue = Future<void>.value();
   int _queuedTransactions = 0;
   int _session = 0;
+  @override
   String lastTxHex = '';
+  @override
   String lastRxHex = '';
+  @override
   int? lastRxStatus;
 
   Stream<JbdResponse> get responses => _responseController.stream;
+  @override
   Stream<String> get logs => _logController.stream;
+  @override
   Stream<UartDebugEntry> get packets => _packetController.stream;
   Stream<BluetoothAdapterState> get adapterState =>
       FlutterBluePlus.adapterState;
   Stream<bool> get isScanning => FlutterBluePlus.isScanning;
 
+  @override
   bool get isConnected => _device?.isConnected ?? false;
   BluetoothDevice? get connectedDevice => _device;
   bool get transactionInProgress => _queuedTransactions > 0;
 
   /// Completes when every queued UART transaction has finished.
+  @override
   Future<void> waitUntilIdle() async {
     while (_queuedTransactions > 0) {
       await _uartQueue;
@@ -69,6 +77,7 @@ class JbdBluetoothService {
   }
 
   /// Drop any partial UART bytes left over from polling or a timed-out frame.
+  @override
   void flushRx() {
     _assembler.clear();
     lastRxHex = '';
@@ -143,6 +152,7 @@ class JbdBluetoothService {
     _log('UART bridge ready (FF00 / FF01 notify / FF02 write)');
   }
 
+  @override
   Future<void> disconnect() async {
     _session++;
     _failPending(JbdTimeoutException('Disconnected'));
@@ -167,23 +177,25 @@ class JbdBluetoothService {
     }
   }
 
+  @override
   Future<JbdResponse> send(
     JbdRequest request, {
-    Duration timeout = JbdConstants.responseTimeout,
+    Duration? timeout,
     bool retryOnTimeout = true,
   }) {
+    final wait = timeout ?? JbdConstants.responseTimeout;
     final session = _session;
     return _enqueue(() async {
       if (session != _session || !isConnected || _writeCharacteristic == null) {
         throw JbdProtocolException('Not connected to a BMS');
       }
       try {
-        return await _transact(request, timeout);
+        return await _transact(request, wait);
       } on JbdTimeoutException {
         if (!retryOnTimeout) rethrow;
         // Sleeping JBD boards often ignore the first frame after idle.
         _log('No reply, retrying ${request.hex}');
-        return await _transact(request, timeout);
+        return await _transact(request, wait);
       }
     });
   }
@@ -283,6 +295,7 @@ class JbdBluetoothService {
             value[2] == JbdConstants.statusModifyFailed);
   }
 
+  @override
   void logStep(String message) {
     _log(message);
     _emitPacket(UartDebugEntry(label: 'STEP', hex: message));
@@ -348,6 +361,7 @@ class JbdBluetoothService {
     }
   }
 
+  @override
   Future<void> dispose() async {
     await disconnect();
     await _responseController.close();

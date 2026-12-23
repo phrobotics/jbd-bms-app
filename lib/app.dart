@@ -82,22 +82,8 @@ class _JbdBmsAppState extends State<JbdBmsApp> {
           title: AppIdentity.name,
           debugShowCheckedModeBanner: false,
           themeMode: _themeController.themeMode,
-          theme: ThemeData(
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: seed,
-              brightness: Brightness.light,
-            ),
-            useMaterial3: true,
-            scaffoldBackgroundColor: const Color(0xFFF4F7F5),
-          ),
-          darkTheme: ThemeData(
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: seed,
-              brightness: Brightness.dark,
-            ),
-            useMaterial3: true,
-            scaffoldBackgroundColor: const Color(0xFF101418),
-          ),
+          theme: _theme(seed, Brightness.light, const Color(0xFFF4F7F5)),
+          darkTheme: _theme(seed, Brightness.dark, const Color(0xFF0C1014)),
           builder: (context, child) =>
               PhoneShell(child: child ?? const SizedBox()),
           home: ScanScreen(
@@ -107,6 +93,55 @@ class _JbdBmsAppState extends State<JbdBmsApp> {
           ),
         );
       },
+    );
+  }
+
+  ThemeData _theme(Color seed, Brightness brightness, Color scaffold) {
+    final scheme = ColorScheme.fromSeed(
+      seedColor: seed,
+      brightness: brightness,
+    );
+    final dark = brightness == Brightness.dark;
+    return ThemeData(
+      colorScheme: scheme,
+      useMaterial3: true,
+      scaffoldBackgroundColor: scaffold,
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: dark ? const Color(0xFF171C22) : Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        margin: EdgeInsets.zero,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        height: 68,
+        labelTextStyle: WidgetStatePropertyAll(
+          TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: dark ? Colors.white : scheme.onSurface,
+          ),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 44),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 44),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -62,6 +62,7 @@ class JbdConstants {
   static const String bleWriteUuid = '0000ff02-0000-1000-8000-00805f9b34fb';
 
   static const Duration responseTimeout = Duration(seconds: 3);
+  static const Duration usbConnectTimeout = Duration(seconds: 8);
   static const Duration pollInterval = Duration(seconds: 2);
   static const Duration writeGap = Duration(milliseconds: 120);
   static const Duration writeSettle = Duration(milliseconds: 400);

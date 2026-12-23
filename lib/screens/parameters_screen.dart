@@ -3,10 +3,12 @@ import 'package:flutter/services.dart';
 
 import '../models/battery_chemistry.dart';
 import '../models/bms_parameters.dart';
+import '../models/factory_defaults.dart';
+import '../protocol/jbd_constants.dart';
 import '../protocol/jbd_password.dart';
 import '../protocol/uart_debug_entry.dart';
 import '../services/bms_controller.dart';
-import '../widgets/diagnostic_report_card.dart';
+import '../widgets/uart_alert_banner.dart';
 
 class ParametersScreen extends StatefulWidget {
   const ParametersScreen({super.key, required this.controller});
@@ -50,97 +52,44 @@ class _ParametersScreenState extends State<ParametersScreen> {
       builder: (context, _) {
         final params = controller.draftParameters ?? controller.parameters;
         return ListView(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
           children: [
-            if (controller.uartDirectConnectRequired)
+            UartAlertBanner(controller: controller),
+            if (controller.uartDirectConnectRequired &&
+                !controller.uartBannerDismissed)
+              const SizedBox(height: 12),
+            if (controller.lastError != null &&
+                controller.lastError != JbdPassword.usbUartFallbackPrompt)
               Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Card(
-                  color: Theme.of(context).colorScheme.errorContainer,
-                  child: const ListTile(
-                    leading: Icon(Icons.usb),
-                    title: Text('Connect via USB-to-UART (OTG)'),
-                    subtitle: Text(JbdPassword.usbUartFallbackPrompt),
-                  ),
-                ),
-              ),
-            if (controller.lastError != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.only(bottom: 12),
                 child: Text(
                   controller.lastError!,
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
-            if (controller.successMessage != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  controller.successMessage!,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-              ),
-            if (controller.savingToBms)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    SizedBox(width: 8),
-                    Text('Writing to BMS...'),
-                  ],
-                ),
-              ),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed:
-                        controller.loadingParameters || controller.savingToBms
-                        ? null
-                        : controller.readParameters,
-                    icon: const Icon(Icons.download),
-                    label: const Text('UART Read'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed:
-                        controller.savingToBms ||
-                            controller.loadingParameters ||
-                            params == null
-                        ? null
-                        : () => _confirmWrite(context),
-                    icon: const Icon(Icons.upload),
-                    label: const Text('UART Write'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            _UnlockFactoryCard(
+            _ConnectionActionsCard(
               controller: controller,
-              onUnlock: () => _unlockFactory(context),
-              onClearPassword: () => _clearPassword(context),
+              canWrite: params != null,
+              onRead: () => _readParameters(context),
+              onWrite: () => _confirmWrite(context),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             _ChemistryCard(
               controller: controller,
               onChanged: (chemistry) => _confirmChemistry(context, chemistry),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
+            _UnlockFactoryCard(
+              controller: controller,
+              onUnlock: (password) => _unlockFactory(context, password),
+              onClearPassword: () => _clearPassword(context),
+            ),
+            const SizedBox(height: 16),
             _CellCountCard(
               controller: controller,
               onChanged: (count) => _confirmCellCount(context, count),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             if (controller.loadingParameters)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 24),
@@ -149,6 +98,7 @@ class _ParametersScreenState extends State<ParametersScreen> {
             else if (params == null)
               const Card(
                 child: ListTile(
+                  contentPadding: EdgeInsets.all(16),
                   title: Text('Parameters unavailable'),
                   subtitle: Text(
                     'Tap UART Read to load settings from the BMS.',
@@ -166,9 +116,7 @@ class _ParametersScreenState extends State<ParametersScreen> {
               onFinished: (ok) =>
                   _afterWrite(context, ok, retry: controller.factoryReset),
             ),
-            const SizedBox(height: 12),
-            DiagnosticReportCard(store: controller.diagnostics),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             _UartDebugLog(entries: controller.uartDebugLog),
           ],
         );
@@ -212,12 +160,7 @@ class _ParametersScreenState extends State<ParametersScreen> {
       retry: () => controller.writeChemistryProfile(chemistry),
     );
     if (!context.mounted) return;
-    _toast(
-      context,
-      ok
-          ? '${chemistry.shortLabel} defaults written and re-read from the BMS.'
-          : (controller.lastError ?? 'Chemistry write failed'),
-    );
+    _toast(context, _resultToast(ok, '${chemistry.shortLabel} defaults saved'));
   }
 
   Future<void> _confirmCellCount(BuildContext context, int count) async {
@@ -255,9 +198,7 @@ class _ParametersScreenState extends State<ParametersScreen> {
     if (!context.mounted) return;
     _toast(
       context,
-      ok
-          ? 'Cell count confirmed as ${controller.cellCount}S.'
-          : (controller.lastError ?? 'Cell count write failed'),
+      _resultToast(ok, 'Cell count saved as ${controller.cellCount}S'),
     );
   }
 
@@ -288,12 +229,7 @@ class _ParametersScreenState extends State<ParametersScreen> {
     if (!context.mounted) return;
     ok = await _afterWrite(context, ok, retry: controller.writeDraftParameters);
     if (!context.mounted) return;
-    _toast(
-      context,
-      ok
-          ? 'Parameters written and re-read from the BMS.'
-          : (controller.lastError ?? 'Parameter write failed'),
-    );
+    _toast(context, _resultToast(ok, 'Saved successfully'));
   }
 
   Future<bool> _afterWrite(
@@ -309,26 +245,32 @@ class _ParametersScreenState extends State<ParametersScreen> {
     return retry();
   }
 
-  Future<void> _unlockFactory(BuildContext context) async {
-    final unlocked = await controller.unlockFactoryMode();
+  Future<void> _readParameters(BuildContext context) async {
+    await controller.readParameters();
+    if (!context.mounted) return;
+    _toast(
+      context,
+      controller.lastError == null
+          ? 'Read complete'
+          : _resultToast(false, 'UART Read'),
+    );
+  }
+
+  Future<void> _unlockFactory(BuildContext context, String password) async {
+    final unlocked = await controller.unlockFactoryMode(password: password);
     if (!context.mounted) return;
     _toast(
       context,
       unlocked
-          ? (controller.successMessage ?? 'Factory mode unlocked.')
-          : (controller.lastError ?? 'Factory mode unlock failed'),
+          ? 'Saved successfully'
+          : _resultToast(false, 'Factory mode unlock failed'),
     );
   }
 
   Future<void> _clearPassword(BuildContext context) async {
     final ok = await controller.clearBmsPassword();
     if (!context.mounted) return;
-    _toast(
-      context,
-      ok
-          ? 'BMS password cleared.'
-          : (controller.lastError ?? 'Could not clear BMS password'),
-    );
+    _toast(context, _resultToast(ok, 'Saved successfully'));
   }
 
   Future<bool> _promptPasswordUnlock(BuildContext context) async {
@@ -340,10 +282,88 @@ class _ParametersScreenState extends State<ParametersScreen> {
     return controller.unlockFactoryMode(password: password);
   }
 
+  String _resultToast(bool ok, String success) {
+    if (ok) return success;
+    final error = controller.lastError ?? '';
+    if (error.contains('0x84') || controller.lastFactoryStatus == 0x84) {
+      return '0x84: Rejected';
+    }
+    if (error.toLowerCase().contains('timed out') ||
+        error.toLowerCase().contains('no uart')) {
+      return 'No UART response';
+    }
+    return error.isEmpty ? 'No UART response' : error;
+  }
+
   void _toast(BuildContext context, String message) {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+class _ConnectionActionsCard extends StatelessWidget {
+  const _ConnectionActionsCard({
+    required this.controller,
+    required this.canWrite,
+    required this.onRead,
+    required this.onWrite,
+  });
+
+  final BmsController controller;
+  final bool canWrite;
+  final VoidCallback onRead;
+  final VoidCallback onWrite;
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = controller.loadingParameters || controller.savingToBms;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Connection & Actions',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: busy ? null : onRead,
+                    icon: controller.loadingParameters
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.download),
+                    label: const Text('UART Read'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: busy || !canWrite ? null : onWrite,
+                    icon: controller.savingToBms
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.upload),
+                    label: const Text('UART Write'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -355,31 +375,49 @@ class _ChemistryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final current = controller.parameters;
+    final cells = current?.cellCount ?? controller.cellCount;
+    final target = current == null
+        ? null
+        : FactoryDefaultProfile.forPack(
+            chemistry: controller.selectedChemistry,
+            cellCount: cells > 0 ? cells : 16,
+            current: current,
+          ).parameters;
+
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Battery Type',
+              'Battery Chemistry',
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(height: 4),
-            const Text('LFP uses 3.65V cell OV. NMC uses 4.20V cell OV.'),
             const SizedBox(height: 12),
             SegmentedButton<BatteryChemistry>(
-              segments: [
-                for (final chemistry in BatteryChemistry.values)
-                  ButtonSegment(
-                    value: chemistry,
-                    label: Text(chemistry.shortLabel),
-                  ),
+              segments: const [
+                ButtonSegment(
+                  value: BatteryChemistry.lfp,
+                  label: Text('LFP (3.65V)'),
+                ),
+                ButtonSegment(
+                  value: BatteryChemistry.nmc,
+                  label: Text('NMC (4.20V)'),
+                ),
               ],
               selected: {controller.selectedChemistry},
               onSelectionChanged: controller.savingToBms
                   ? null
                   : (value) => onChanged(value.first),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              current == null
+                  ? 'Read parameters to compare current vs target cell OV/UV.'
+                  : 'Current: OV ${current.cellOverVoltageMv} mV / UV ${current.cellUnderVoltageMv} mV\n'
+                        'Target: OV ${target!.cellOverVoltageMv} mV / UV ${target.cellUnderVoltageMv} mV',
             ),
           ],
         ),
@@ -583,7 +621,7 @@ class _NumberField extends StatelessWidget {
   }
 }
 
-class _UnlockFactoryCard extends StatelessWidget {
+class _UnlockFactoryCard extends StatefulWidget {
   const _UnlockFactoryCard({
     required this.controller,
     required this.onUnlock,
@@ -591,43 +629,100 @@ class _UnlockFactoryCard extends StatelessWidget {
   });
 
   final BmsController controller;
-  final VoidCallback onUnlock;
+  final ValueChanged<String> onUnlock;
   final VoidCallback onClearPassword;
 
   @override
+  State<_UnlockFactoryCard> createState() => _UnlockFactoryCardState();
+}
+
+class _UnlockFactoryCardState extends State<_UnlockFactoryCard> {
+  late final TextEditingController _password;
+
+  @override
+  void initState() {
+    super.initState();
+    _password = TextEditingController(text: JbdPassword.defaultPassword);
+  }
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
     final canClear =
         controller.factoryModeUnlocked || controller.sessionPassword != null;
+    final status = controller.lastFactoryStatus;
+    final ok = status == JbdConstants.statusOk;
+    final rejected = status == JbdConstants.statusModifyFailed;
+
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Factory Mode / Password',
-              style: Theme.of(context).textTheme.titleMedium,
+      child: ExpansionTile(
+        tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        title: const Text('Password & Factory Mode'),
+        subtitle: const Text('Unlock, password, and clear controls'),
+        trailing: status == null
+            ? const Icon(Icons.expand_more)
+            : Chip(
+                label: Text(
+                  ok
+                      ? '0x00 OK'
+                      : (rejected
+                            ? '0x84 Rejected'
+                            : '0x${status.toRadixString(16).padLeft(2, '0')}'),
+                ),
+                backgroundColor: ok
+                    ? const Color(0xFF14532D)
+                    : Theme.of(context).colorScheme.errorContainer,
+                labelStyle: TextStyle(
+                  color: ok
+                      ? Colors.white
+                      : Theme.of(context).colorScheme.onErrorContainer,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+        children: [
+          TextField(
+            controller: _password,
+            maxLength: 6,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'Password Input',
+              hintText: '000000',
             ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: controller.savingToBms ? null : onUnlock,
-              icon: const Icon(Icons.lock_open),
-              label: const Text('Unlock Factory Mode / Password'),
-            ),
-            const SizedBox(height: 8),
-            TextButton(
-              onPressed: controller.savingToBms || !canClear
-                  ? null
-                  : onClearPassword,
-              child: const Text('Clear BMS password'),
-            ),
-            Text(
-              'Unlock sends 0x06 before factory mode. Auto-try: 000000, 123456, 1234, 111111, and blank/clear. '
-              'If Bluetooth still returns 0x84, connect USB-to-UART (OTG) to the BMS UART port with the Bluetooth dongle unplugged.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final hint in JbdPassword.autoTryPasswords)
+                ActionChip(
+                  label: Text(hint.isEmpty ? 'blank' : hint),
+                  onPressed: () => setState(() => _password.text = hint),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: controller.savingToBms
+                ? null
+                : () => widget.onUnlock(_password.text),
+            icon: const Icon(Icons.lock_open),
+            label: const Text('Unlock Factory Mode'),
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: controller.savingToBms || !canClear
+                ? null
+                : widget.onClearPassword,
+            child: const Text('Clear Password'),
+          ),
+        ],
       ),
     );
   }
@@ -776,8 +871,10 @@ class _FactoryResetCard extends StatelessWidget {
       SnackBar(
         content: Text(
           ok
-              ? 'BMS restored to factory defaults.'
-              : (controller.lastError ?? 'Factory reset failed'),
+              ? 'Saved successfully'
+              : ((controller.lastError ?? '').contains('0x84')
+                    ? '0x84: Rejected'
+                    : (controller.lastError ?? 'Factory reset failed')),
         ),
       ),
     );

@@ -18,7 +18,7 @@ class RealtimeScreen extends StatelessWidget {
     final alerts = _alerts(info, cells, params);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
         _HeaderCard(controller: controller, info: info),
         const SizedBox(height: 10),

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Decimal vendor IDs. A vendor-id alone matches every product from that chip maker. -->
+    <!-- 0x1A86: WCH CH340 / CH341 -->
+    <usb-device vendor-id="6790" />
+    <!-- 0x10C4: Silicon Labs CP2102 / CP210x -->
+    <usb-device vendor-id="4292" />
+    <!-- 0x0403: FTDI FT232 / FT231x -->
+    <usb-device vendor-id="1027" />
+    <!-- 0x067B: Prolific PL2303 -->
+    <usb-device vendor-id="1659" />
+</resources>

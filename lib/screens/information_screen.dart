@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../models/connection_mode.dart';
 import '../protocol/jbd_constants.dart';
 import '../services/bms_controller.dart';
 
@@ -26,11 +27,12 @@ class InformationScreen extends StatelessWidget {
       ('UART', '${JbdConstants.uartBaudRate} bps 8N1'),
       ('BLE service', 'FF00'),
       ('Notify / Write', 'FF01 / FF02'),
-      ('Connection', controller.isConnected ? 'Connected' : 'Disconnected'),
+      ('Connection', controller.linkStatus.label),
+      ('Transport', controller.connectionMode.label),
     ];
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
         Card(
           child: Column(
