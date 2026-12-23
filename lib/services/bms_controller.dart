@@ -57,9 +57,10 @@ class BmsController extends ChangeNotifier {
   bool unlockingFactory = false;
   bool factoryUnlockRequired = false;
   bool factoryModeUnlocked = false;
+  bool uartDirectConnectRequired = false;
   String? sessionPassword;
 
-  /// UI hook used to pause a write and collect the BMS password after rx[2] is 0x80 or 0x84.
+  /// UI hook used to pause a write and collect the BMS password after auto-try fails.
   Future<String?> Function()? passwordPrompt;
 
   StreamSubscription<List<JbdScanDevice>>? _scanSub;
@@ -99,7 +100,7 @@ class BmsController extends ChangeNotifier {
     });
     _packetSub ??= bluetooth.packets.listen((entry) {
       uartDebugLog.add(entry);
-      while (uartDebugLog.where((item) => item.isPacket).length > 15) {
+      while (uartDebugLog.where((item) => item.isPacket).length > 40) {
         uartDebugLog.removeAt(0);
       }
       notifyListeners();
@@ -190,6 +191,7 @@ class BmsController extends ChangeNotifier {
     successMessage = null;
     factoryUnlockRequired = false;
     factoryModeUnlocked = false;
+    uartDirectConnectRequired = false;
     sessionPassword = null;
     statusMessage = 'Disconnected';
     notifyListeners();
@@ -424,6 +426,9 @@ class BmsController extends ChangeNotifier {
       if (error is FactoryModeLockedException) {
         factoryUnlockRequired = true;
       }
+      if (uartDirectConnectRequired) {
+        lastError = JbdPassword.usbUartFallbackPrompt;
+      }
       if (factoryReset) {
         statusMessage = 'Factory reset failed';
       }
@@ -595,9 +600,12 @@ class BmsController extends ChangeNotifier {
           : 'Factory mode unlocked.';
       statusMessage = successMessage;
       factoryUnlockRequired = false;
+      uartDirectConnectRequired = false;
       return true;
     } catch (error) {
-      lastError = error.toString();
+      lastError = uartDirectConnectRequired
+          ? JbdPassword.usbUartFallbackPrompt
+          : error.toString();
       if (error is FactoryModeLockedException) {
         factoryUnlockRequired = true;
       }
@@ -665,22 +673,17 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<void> _enterFactoryMode({String? password}) async {
-    await _prepareFactoryMode();
+    uartDirectConnectRequired = false;
     bluetooth.logStep(
-      'STEP A Enter factory mode: write 0x00 payload 56 78 TX DD 5A 00 02 56 78 FF 30 77',
+      'STEP A Unlock password with 0x06 before factory mode / EEPROM writes',
     );
+    await _unlockBeforeFactory(password: password);
 
-    JbdResponse enter;
-    try {
-      enter = await _sendWrite(ParameterReset.enterFactoryRequest());
-    } catch (error) {
-      _recordFailure(stage: DiagnosticStage.enterFactory, error: error);
-      rethrow;
-    }
-
+    var enter = await _sendEnterFactory();
     if (_statusByte(enter) == JbdConstants.statusOk) {
       factoryModeUnlocked = true;
       factoryUnlockRequired = false;
+      uartDirectConnectRequired = false;
       return;
     }
 
@@ -692,36 +695,37 @@ class BmsController extends ChangeNotifier {
 
     // rx[2] == 0x80 or 0x84 means the BMS rejected factory mode / is locked.
     if (_isLockStatus(_statusByte(enter))) {
-      var unlockPassword = password ?? sessionPassword;
-      if (unlockPassword == null || unlockPassword.isEmpty) {
-        statusMessage = 'BMS is password-locked. Enter the factory password.';
-        notifyListeners();
-        unlockPassword = await passwordPrompt?.call();
-      }
-      if (unlockPassword != null && unlockPassword.isNotEmpty) {
-        await _unlockPassword(unlockPassword);
-        await _prepareFactoryMode();
-        try {
-          enter = await _sendWrite(ParameterReset.enterFactoryRequest());
-        } catch (error) {
-          _recordFailure(stage: DiagnosticStage.enterFactory, error: error);
-          rethrow;
+      statusMessage = 'BMS is password-locked. Enter the factory password.';
+      notifyListeners();
+      final typedPassword = await passwordPrompt?.call();
+      if (typedPassword != null) {
+        final unlocked = await _tryUnlockPassword(typedPassword);
+        if (unlocked) {
+          enter = await _sendEnterFactory();
+          if (_statusByte(enter) == JbdConstants.statusOk) {
+            factoryModeUnlocked = true;
+            factoryUnlockRequired = false;
+            uartDirectConnectRequired = false;
+            sessionPassword = typedPassword;
+            return;
+          }
+          _recordResponseFailure(
+            stage: DiagnosticStage.enterFactory,
+            response: enter,
+            message: _factoryEnterFailureMessage(enter),
+          );
         }
-        if (_statusByte(enter) == JbdConstants.statusOk) {
-          factoryModeUnlocked = true;
-          factoryUnlockRequired = false;
-          sessionPassword = unlockPassword;
-          return;
-        }
-        _recordResponseFailure(
-          stage: DiagnosticStage.enterFactory,
-          response: enter,
-          message: _factoryEnterFailureMessage(enter),
-        );
       }
+
       factoryUnlockRequired = true;
+      if (_statusByte(enter) == JbdConstants.statusModifyFailed) {
+        uartDirectConnectRequired = true;
+        bluetooth.logStep(JbdPassword.usbUartFallbackPrompt);
+      }
       throw FactoryModeLockedException(
-        _factoryEnterFailureMessage(enter),
+        uartDirectConnectRequired
+            ? JbdPassword.usbUartFallbackPrompt
+            : _factoryEnterFailureMessage(enter),
         rxHex: bluetooth.lastRxHex,
         status: _statusByte(enter),
       );
@@ -730,38 +734,110 @@ class BmsController extends ChangeNotifier {
     throw Exception(_factoryEnterFailureMessage(enter));
   }
 
+  Future<JbdResponse> _sendEnterFactory() async {
+    await _prepareFactoryMode();
+    bluetooth.logStep(
+      'STEP A Enter factory mode: write 0x00 payload 56 78 TX DD 5A 00 02 56 78 FF 30 77',
+    );
+    try {
+      return await _sendWrite(ParameterReset.enterFactoryRequest());
+    } catch (error) {
+      _recordFailure(stage: DiagnosticStage.enterFactory, error: error);
+      rethrow;
+    }
+  }
+
+  /// Always send UNLOCK_PASSWORD (0x06) before ENTER_FACTORY or EEPROM writes.
+  Future<void> _unlockBeforeFactory({String? password}) async {
+    final preferred = password ?? sessionPassword;
+    if (preferred != null) {
+      final unlocked = await _tryUnlockPassword(preferred);
+      if (unlocked) return;
+    }
+    await _autoTryDefaultPasswords(skip: preferred);
+  }
+
+  Future<bool> _autoTryDefaultPasswords({String? skip}) async {
+    bluetooth.logStep(
+      'AUTO_TRY default passwords: 000000, 123456, 1234, 111111, blank/clear',
+    );
+    for (final candidate in JbdPassword.autoTryPasswords) {
+      if (skip != null &&
+          JbdPassword.sixAscii(candidate) == JbdPassword.sixAscii(skip)) {
+        continue;
+      }
+      if (await _tryUnlockPassword(candidate)) {
+        return true;
+      }
+    }
+    return _tryClearPasswordUnlock();
+  }
+
   int _statusByte(JbdResponse response) {
     if (response.raw.length > 2) return response.raw[2];
     return response.status;
   }
 
-  Future<void> _unlockPassword(String password) async {
-    await _prepareFactoryMode();
-    bluetooth.logStep('UNLOCK_PASSWORD write 0x06 with 6-character password');
-    try {
-      final response = await _sendWrite(
-        JbdPassword.usePasswordRequest(password),
+  Future<bool> _tryUnlockPassword(String password) async {
+    final label = JbdPassword.labelFor(password);
+    final requests = JbdPassword.unlockRequests(password);
+    for (var i = 0; i < requests.length; i++) {
+      final request = requests[i];
+      final format = i == 0
+          ? 'raw DD 5A 06 07 06 + 6 numeric bytes'
+          : 'fallback DD 5A 06 06 + 6 ASCII';
+      await _prepareFactoryMode();
+      bluetooth.logStep(
+        'UNLOCK_PASSWORD write 0x06 ($format) password=$label TX ${request.hex}',
       );
-      if (_statusByte(response) != JbdConstants.statusOk) {
+      try {
+        final response = await _sendWrite(request);
+        if (_statusByte(response) == JbdConstants.statusOk) {
+          sessionPassword = password;
+          bluetooth.logStep(
+            'UNLOCK_PASSWORD accepted with $format password=$label',
+          );
+          return true;
+        }
         _recordResponseFailure(
           stage: DiagnosticStage.unlockPassword,
           response: response,
           message:
-              'Password unlock failed with status 0x${response.status.toRadixString(16)}. RX ${bluetooth.lastRxHex}',
+              'Password unlock failed with $format password=$label status 0x${_statusByte(response).toRadixString(16).padLeft(2, '0')}. RX ${bluetooth.lastRxHex}',
         );
-        throw FactoryModeLockedException(
-          'Password unlock failed. RX ${bluetooth.lastRxHex.isEmpty ? '--' : bluetooth.lastRxHex}',
-          rxHex: bluetooth.lastRxHex,
-          status: response.status,
-        );
-      }
-      sessionPassword = password;
-    } catch (error) {
-      if (error is! FactoryModeLockedException) {
+      } catch (error) {
         _recordFailure(stage: DiagnosticStage.unlockPassword, error: error);
+        bluetooth.logStep(
+          'UNLOCK_PASSWORD $format password=$label failed: $error',
+        );
       }
-      rethrow;
     }
+    return false;
+  }
+
+  Future<bool> _tryClearPasswordUnlock() async {
+    await _prepareFactoryMode();
+    bluetooth.logStep(
+      'UNLOCK_PASSWORD blank/clear: write 0x09 payload J1B2D4 TX ${JbdPassword.clearPasswordRequest().hex}',
+    );
+    try {
+      final response = await _sendWrite(JbdPassword.clearPasswordRequest());
+      if (_statusByte(response) == JbdConstants.statusOk) {
+        sessionPassword = JbdPassword.blankPassword;
+        bluetooth.logStep('UNLOCK_PASSWORD clear-password command accepted');
+        return true;
+      }
+      _recordResponseFailure(
+        stage: DiagnosticStage.unlockPassword,
+        response: response,
+        message:
+            'Clear password failed with status 0x${_statusByte(response).toRadixString(16).padLeft(2, '0')}. RX ${bluetooth.lastRxHex}',
+      );
+    } catch (error) {
+      _recordFailure(stage: DiagnosticStage.unlockPassword, error: error);
+      bluetooth.logStep('UNLOCK_PASSWORD clear-password failed: $error');
+    }
+    return false;
   }
 
   Future<void> _clearPasswordAfterUnlock() async {

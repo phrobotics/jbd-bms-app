@@ -39,7 +39,7 @@ class _ParametersScreenState extends State<ParametersScreen> {
       barrierDismissible: false,
       builder: (context) => const _PasswordUnlockDialog(),
     );
-    if (password == null || password.isEmpty) return null;
+    if (password == null) return null;
     return password;
   }
 
@@ -52,6 +52,18 @@ class _ParametersScreenState extends State<ParametersScreen> {
         return ListView(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
           children: [
+            if (controller.uartDirectConnectRequired)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  child: const ListTile(
+                    leading: Icon(Icons.usb),
+                    title: Text('Connect via USB-to-UART (OTG)'),
+                    subtitle: Text(JbdPassword.usbUartFallbackPrompt),
+                  ),
+                ),
+              ),
             if (controller.lastError != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -319,19 +331,13 @@ class _ParametersScreenState extends State<ParametersScreen> {
     );
   }
 
-  Future<bool> _promptPasswordUnlock(
-    BuildContext context, {
-    bool allowEmptyPassword = false,
-  }) async {
+  Future<bool> _promptPasswordUnlock(BuildContext context) async {
     final password = await showDialog<String>(
       context: context,
       builder: (context) => const _PasswordUnlockDialog(),
     );
     if (password == null) return false;
-    if (!allowEmptyPassword && password.isEmpty) return false;
-    return controller.unlockFactoryMode(
-      password: password.isEmpty ? JbdPassword.defaultPassword : password,
-    );
+    return controller.unlockFactoryMode(password: password);
   }
 
   void _toast(BuildContext context, String message) {
@@ -616,7 +622,8 @@ class _UnlockFactoryCard extends StatelessWidget {
               child: const Text('Clear BMS password'),
             ),
             Text(
-              'If factory mode returns 0x80 or 0x84, enter the BMS password. Default hint: 000000. Quick tries: 123456 / 1234 / 111111.',
+              'Unlock sends 0x06 before factory mode. Auto-try: 000000, 123456, 1234, 111111, and blank/clear. '
+              'If Bluetooth still returns 0x84, connect USB-to-UART (OTG) to the BMS UART port with the Bluetooth dongle unplugged.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -669,9 +676,9 @@ class _PasswordUnlockDialogState extends State<_PasswordUnlockDialog> {
           Wrap(
             spacing: 8,
             children: [
-              for (final hint in const ['123456', '1234', '111111'])
+              for (final hint in JbdPassword.autoTryPasswords)
                 ActionChip(
-                  label: Text(hint),
+                  label: Text(hint.isEmpty ? 'blank' : hint),
                   onPressed: () => setState(() => _password.text = hint),
                 ),
             ],

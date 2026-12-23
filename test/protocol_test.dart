@@ -64,14 +64,44 @@ void main() {
     expect(toHex(frame), 'DD 5A 24 02 10 68 FF 62 77');
   });
 
-  test('password unlock and clear frames use JBD 0x06 / 0x09 registers', () {
+  test('password unlock tries raw 0x06 bytes then ASCII fallback', () {
     expect(
-      toHex(JbdPassword.usePasswordRequest('000000').toBytes()),
-      'DD 5A 06 07 06 30 30 30 30 30 30 FE CD 77',
+      toHex(JbdPassword.usePasswordLengthPrefixedRequest('000000').toBytes()),
+      'DD 5A 06 07 06 00 00 00 00 00 00 FF ED 77',
     );
+    expect(
+      toHex(JbdPassword.usePasswordStandardRequest('000000').toBytes()),
+      'DD 5A 06 06 30 30 30 30 30 30 FE D4 77',
+    );
+    expect(
+      JbdPassword.unlockRequests(
+        '000000',
+      ).map((request) => toHex(request.toBytes())),
+      [
+        'DD 5A 06 07 06 00 00 00 00 00 00 FF ED 77',
+        'DD 5A 06 06 30 30 30 30 30 30 FE D4 77',
+      ],
+    );
+    expect(JbdPassword.sixRaw('123456'), [1, 2, 3, 4, 5, 6]);
     expect(
       toHex(JbdPassword.clearPasswordRequest().toBytes()),
       'DD 5A 09 07 06 4A 31 42 32 44 34 FE 83 77',
+    );
+  });
+
+  test('auto-try helper includes common defaults and blank password', () {
+    expect(JbdPassword.autoTryPasswords, [
+      '000000',
+      '123456',
+      '1234',
+      '111111',
+      '',
+    ]);
+    expect(JbdPassword.sixAscii('1234'), '123400');
+    expect(JbdPassword.sixAscii(''), '      ');
+    expect(
+      JbdPassword.usbUartFallbackPrompt,
+      contains('USB-to-UART adapter (OTG)'),
     );
   });
 
@@ -121,7 +151,8 @@ void main() {
 
     expect(
       store.analyzeLatest(),
-      'BMS rejected the command (0x84: modification unsuccessful) — likely locked by password/security or unsupported factory mode on this firmware.',
+      'BMS rejected the command (0x84: modification unsuccessful) — likely locked by password/security or unsupported factory mode on this firmware. '
+      'If every BLE unlock and factory-mode attempt still returns 0x84, connect a USB-to-UART adapter (OTG) directly to the BMS UART port and unplug the Bluetooth dongle.',
     );
   });
 

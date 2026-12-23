@@ -87,7 +87,7 @@ class DiagnosticReportStore extends ChangeNotifier {
 
   void add(DiagnosticEntry entry) {
     entries.insert(0, entry);
-    if (entries.length > 40) {
+    if (entries.length > 80) {
       entries.removeLast();
     }
     notifyListeners();
@@ -116,7 +116,8 @@ class DiagnosticReportStore extends ChangeNotifier {
       case '0x83':
         return 'The BMS returned password error 0x83 during ${entry.stage.code}. RX $rx. Re-enter the 6-character password and retry factory mode.';
       case '0x84':
-        return 'BMS rejected the command (0x84: modification unsuccessful) — likely locked by password/security or unsupported factory mode on this firmware.';
+        return 'BMS rejected the command (0x84: modification unsuccessful) — likely locked by password/security or unsupported factory mode on this firmware. '
+            'If every BLE unlock and factory-mode attempt still returns 0x84, connect a USB-to-UART adapter (OTG) directly to the BMS UART port and unplug the Bluetooth dongle.';
       case 'OK':
         return '${entry.stage.code} succeeded. ${entry.message} TX ${entry.txHex}. RX $rx.';
       default:

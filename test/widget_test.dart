@@ -110,18 +110,34 @@ void main() {
     expect(find.text('UART Write'), findsOneWidget);
     expect(find.text('Unlock Factory Mode / Password'), findsOneWidget);
     expect(find.text('Battery Type'), findsOneWidget);
+
+    controller.uartDirectConnectRequired = true;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('Connect via USB-to-UART (OTG)'), findsOneWidget);
+    expect(find.textContaining('USB-to-UART adapter (OTG)'), findsOneWidget);
+    controller.uartDirectConnectRequired = false;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+
+    final parametersScrollable = find
+        .descendant(
+          of: find.byType(ParametersScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Cell Count (4S–24S)'),
+      200,
+      scrollable: parametersScrollable,
+    );
     expect(find.text('Cell Count (4S–24S)'), findsOneWidget);
 
     final resetButton = find.text('Factory Reset (Restore Defaults)');
     await tester.scrollUntilVisible(
       resetButton,
       300,
-      scrollable: find
-          .descendant(
-            of: find.byType(ParametersScreen),
-            matching: find.byType(Scrollable),
-          )
-          .first,
+      scrollable: parametersScrollable,
     );
     await tester.ensureVisible(resetButton);
     await tester.pumpAndSettle();
@@ -147,12 +163,7 @@ void main() {
     await tester.scrollUntilVisible(
       debugLog,
       300,
-      scrollable: find
-          .descendant(
-            of: find.byType(ParametersScreen),
-            matching: find.byType(Scrollable),
-          )
-          .first,
+      scrollable: parametersScrollable,
     );
     expect(debugLog, findsOneWidget);
 
@@ -160,12 +171,7 @@ void main() {
     await tester.scrollUntilVisible(
       panicReport,
       300,
-      scrollable: find
-          .descendant(
-            of: find.byType(ParametersScreen),
-            matching: find.byType(Scrollable),
-          )
-          .first,
+      scrollable: parametersScrollable,
     );
     expect(panicReport, findsOneWidget);
 
