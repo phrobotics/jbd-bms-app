@@ -63,6 +63,10 @@ class JbdConstants {
 
   static const Duration responseTimeout = Duration(seconds: 3);
   static const Duration usbConnectTimeout = Duration(seconds: 8);
+  static const Duration usbPermissionTimeout = Duration(seconds: 45);
+
+  static const String usbNoRxHint =
+      'USB TX was sent but 0 RX bytes came back. Check the GND connection, swap the RX/TX pins, and verify the Bluetooth dongle is unplugged.';
   static const Duration pollInterval = Duration(seconds: 2);
   static const Duration writeGap = Duration(milliseconds: 120);
   static const Duration writeSettle = Duration(milliseconds: 400);

@@ -159,8 +159,13 @@ class JbdFrameAssembler {
       }
 
       final raw = _buffer.sublist(0, total);
-      _buffer.removeRange(0, total);
-      frames.add(JbdResponse.parse(raw));
+      try {
+        frames.add(JbdResponse.parse(raw));
+        _buffer.removeRange(0, total);
+      } on JbdProtocolException {
+        // Drop a corrupt candidate and keep scanning for the next 0xDD.
+        _buffer.removeAt(0);
+      }
     }
 
     return frames;

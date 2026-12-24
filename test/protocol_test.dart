@@ -15,6 +15,7 @@ import 'package:jbd_bms/models/diagnostic_report.dart';
 import 'package:jbd_bms/models/widget_snapshot.dart';
 import 'package:jbd_bms/protocol/jbd_parameters.dart';
 import 'package:jbd_bms/protocol/jbd_password.dart';
+import 'package:jbd_bms/protocol/uart_debug_entry.dart';
 import 'package:jbd_bms/models/connection_mode.dart';
 import 'package:jbd_bms/services/last_bms_store.dart';
 import 'package:jbd_bms/services/widget_settings.dart';
@@ -261,6 +262,30 @@ void main() {
     expect(cells.cellCount, 15);
     expect(cells.millivolts.first, 0x0F66);
     expect(cells.millivolts.last, 0x0F3D);
+  });
+
+  test('assembler skips a corrupt UART frame and keeps the next valid one', () {
+    final valid = _hex(
+      'DD 04 00 1E 0F 66 0F 63 0F 63 0F 64 0F 3E 0F 63 0F 37 0F 5B 0F 65 0F 3B 0F 63 0F 63 0F 3C 0F 66 0F 3D F9 F9 77',
+    );
+    final corrupt = [...valid]..[valid.length - 3] = 0x00;
+    final assembler = JbdFrameAssembler();
+    final frames = assembler.add([...corrupt, ...valid]);
+    expect(frames, hasLength(1));
+    expect(frames.single.command, 0x04);
+  });
+
+  test('USB UART debug lines keep timestamps and raw hex', () {
+    final entry = UartDebugEntry(
+      label: 'TX',
+      hex: 'DD A5 03 00 FF FD 77',
+      timestamp: DateTime(2026, 12, 24, 8, 45, 1, 23),
+    );
+    expect(entry.line, contains('08:45:01.023'));
+    expect(entry.line, contains('TX DD A5 03 00 FF FD 77'));
+    expect(JbdConstants.uartBaudRate, 9600);
+    expect(JbdConstants.usbNoRxHint, contains('swap the RX/TX pins'));
+    expect(JbdConstants.usbNoRxHint, contains('Bluetooth dongle is unplugged'));
   });
 
   test('JBD UART V4 has no native restore-defaults opcode', () {

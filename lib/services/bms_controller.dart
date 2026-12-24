@@ -146,6 +146,8 @@ class BmsController extends ChangeNotifier {
     _blePacketSub ??= bluetooth.packets.listen(_appendPacket);
     _usbPacketSub ??= usb.packets.listen(_appendPacket);
     bluetooth.onUnexpectedDisconnect = _onBleLinkLost;
+    usb.onDevicesChanged = _onUsbDevicesChanged;
+    usb.onUnplugged = _onUsbUnplugged;
     await usb.startWatching();
     await restoreLastBms();
   }
@@ -192,6 +194,54 @@ class BmsController extends ChangeNotifier {
       logs.removeLast();
     }
     notifyListeners();
+  }
+
+  void _onUsbDevicesChanged() {
+    unawaited(_handleUsbDevicesChanged());
+  }
+
+  Future<void> _handleUsbDevicesChanged() async {
+    await refreshUsbDevices();
+    // Samsung and some OTG stacks enumerate the adapter a moment after attach.
+    if (usbDevices.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await refreshUsbDevices();
+    }
+    if (connectionMode != BmsLinkMode.usb || connecting || usb.isConnected) {
+      return;
+    }
+    if (usbDevices.isEmpty) {
+      statusMessage = 'USB-OTG mode. Plug in a USB-to-UART adapter.';
+      notifyListeners();
+      return;
+    }
+    statusMessage =
+        'USB adapter detected. Tap Connect USB and allow access when Android asks.';
+    notifyListeners();
+  }
+
+  void _onUsbUnplugged() {
+    unawaited(_handleUsbUnplugged());
+  }
+
+  Future<void> _handleUsbUnplugged() async {
+    await refreshUsbDevices();
+    if (connectionMode != BmsLinkMode.usb) return;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    polling = false;
+    basicInfo = null;
+    cellVoltages = null;
+    parameters = null;
+    draftParameters = null;
+    hardwareVersion = null;
+    deviceName = null;
+    macAddress = null;
+    lastError =
+        'USB cable unplugged. Reconnect the USB-to-UART adapter and tap Connect USB.';
+    statusMessage = 'USB unplugged';
+    notifyListeners();
+    await widgets?.publishDisconnected();
   }
 
   void _appendPacket(UartDebugEntry entry) {
@@ -367,10 +417,20 @@ class BmsController extends ChangeNotifier {
         autoReconnect: autoReconnectEnabled,
       );
       await refresh();
+      if (basicInfo == null) {
+        lastError = lastError == null || lastError!.isEmpty
+            ? JbdConstants.usbNoRxHint
+            : lastError;
+        if (!(lastError ?? '').contains('0 RX bytes')) {
+          lastError = '${lastError!} ${JbdConstants.usbNoRxHint}';
+        }
+      }
       await readHardwareVersion();
       await readParameters();
       _startPolling();
-      statusMessage = 'Connected via USB';
+      statusMessage = basicInfo == null
+          ? 'USB port open, waiting for BMS reply'
+          : 'Connected via USB';
       uartDirectConnectRequired = false;
       uartBannerDismissed = false;
       return true;
@@ -569,6 +629,9 @@ class BmsController extends ChangeNotifier {
       );
     } catch (error) {
       lastError = error.toString();
+      if (connectionMode == BmsLinkMode.usb && transport.lastRxHex.isEmpty) {
+        lastError = '$lastError ${JbdConstants.usbNoRxHint}';
+      }
       if (!isConnected) {
         if (reconnecting) {
           await widgets?.publishReconnecting(
@@ -1544,6 +1607,8 @@ class BmsController extends ChangeNotifier {
     _pollTimer?.cancel();
     _reconnectTimer?.cancel();
     bluetooth.onUnexpectedDisconnect = null;
+    usb.onDevicesChanged = null;
+    usb.onUnplugged = null;
     _scanSub?.cancel();
     _bleLogSub?.cancel();
     _usbLogSub?.cancel();

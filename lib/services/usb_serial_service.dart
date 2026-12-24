@@ -33,6 +33,13 @@ class JbdUsbDeviceInfo {
 class JbdUsbSerialService implements JbdTransport {
   JbdUsbSerialService();
 
+  static const _serialVendorIds = <int>{
+    0x1A86, // WCH CH340 / CH341
+    0x10C4, // Silicon Labs CP2102 / CP210x
+    0x0403, // FTDI
+    0x067B, // Prolific PL2303
+  };
+
   final _assembler = JbdFrameAssembler();
   final _responseController = StreamController<JbdResponse>.broadcast();
   final _logController = StreamController<String>.broadcast();
@@ -47,8 +54,12 @@ class JbdUsbSerialService implements JbdTransport {
   Future<void> _uartQueue = Future<void>.value();
   int _queuedTransactions = 0;
   int _session = 0;
+  int _rxByteCount = 0;
   bool permissionNeeded = false;
   String? connectedName;
+
+  void Function()? onDevicesChanged;
+  void Function()? onUnplugged;
 
   @override
   String lastTxHex = '';
@@ -70,14 +81,27 @@ class JbdUsbSerialService implements JbdTransport {
 
   Future<void> startWatching() async {
     if (!isSupported) return;
-    _usbSub ??= UsbSerial.usbEventStream?.listen((event) {
-      if (event.event == UsbEvent.ACTION_USB_DETACHED) {
-        _log('USB device detached');
-        unawaited(_handleUnplug());
-      } else if (event.event == UsbEvent.ACTION_USB_ATTACHED) {
-        _log('USB device attached');
-      }
-    });
+    _usbSub ??= UsbSerial.usbEventStream?.listen(
+      (event) {
+        if (event.event == UsbEvent.ACTION_USB_DETACHED) {
+          _event('USB device detached');
+          final detachedId = event.device?.deviceId;
+          if (_device != null &&
+              detachedId != null &&
+              detachedId != _device!.deviceId) {
+            onDevicesChanged?.call();
+            return;
+          }
+          unawaited(_handleUnplug());
+        } else if (event.event == UsbEvent.ACTION_USB_ATTACHED) {
+          _event('USB device attached');
+          onDevicesChanged?.call();
+        }
+      },
+      onError: (Object error) {
+        _event('USB event stream error: $error');
+      },
+    );
   }
 
   Future<List<JbdUsbDeviceInfo>> listDevices() async {
@@ -86,16 +110,61 @@ class JbdUsbSerialService implements JbdTransport {
       final devices = await UsbSerial.listDevices();
       return [
         for (final device in devices)
-          JbdUsbDeviceInfo(
-            deviceId: device.deviceId ?? -1,
-            name: _deviceName(device),
-            vid: device.vid ?? 0,
-            pid: device.pid ?? 0,
-          ),
+          if (_isSerialAdapter(device))
+            JbdUsbDeviceInfo(
+              deviceId: device.deviceId ?? -1,
+              name: _deviceName(device),
+              vid: device.vid ?? 0,
+              pid: device.pid ?? 0,
+            ),
       ];
     } catch (error) {
-      _log('USB list failed: $error');
+      _event('USB list failed: $error');
       return const [];
+    }
+  }
+
+  /// Shows the Android USB permission dialog for a plugged-in adapter.
+  Future<bool> requestPermission({int? deviceId}) async {
+    if (!isSupported) return false;
+    permissionNeeded = false;
+    final devices = await UsbSerial.listDevices();
+    final serial = [
+      for (final device in devices)
+        if (_isSerialAdapter(device)) device,
+    ];
+    if (serial.isEmpty) return false;
+
+    final device = deviceId == null
+        ? serial.first
+        : serial.firstWhere(
+            (item) => item.deviceId == deviceId,
+            orElse: () => serial.first,
+          );
+
+    _event('Requesting USB permission for ${_deviceName(device)}');
+    try {
+      final port = await device
+          .create(_driverType(device))
+          .timeout(JbdConstants.usbPermissionTimeout);
+      if (port == null) {
+        permissionNeeded = true;
+        _event('USB permission denied or adapter could not be opened');
+        return false;
+      }
+      try {
+        await port.close();
+      } catch (_) {}
+      _event('USB permission granted for ${_deviceName(device)}');
+      return true;
+    } catch (error) {
+      permissionNeeded = _looksLikePermissionError(error);
+      _event(
+        permissionNeeded
+            ? 'USB permission denied: $error'
+            : 'USB permission request failed: $error',
+      );
+      return false;
     }
   }
 
@@ -116,35 +185,43 @@ class JbdUsbSerialService implements JbdTransport {
         'Timed out looking for a USB-to-UART adapter',
       ),
     );
-    if (devices.isEmpty) {
+    final serial = [
+      for (final device in devices)
+        if (_isSerialAdapter(device)) device,
+    ];
+    if (serial.isEmpty) {
       throw JbdProtocolException(
         'No USB-to-UART adapter found. Plug in a CH340, CP2102, FTDI, or PL2303 cable.',
       );
     }
 
     final device = deviceId == null
-        ? devices.first
-        : devices.firstWhere(
+        ? serial.first
+        : serial.firstWhere(
             (item) => item.deviceId == deviceId,
-            orElse: () => devices.first,
+            orElse: () => serial.first,
           );
 
-    _log(
-      'Opening ${_deviceName(device)} at UART ${JbdConstants.uartBaudRate} bps 8N1',
+    _event(
+      'Opening ${_deviceName(device)} VID ${device.vid?.toRadixString(16)} PID ${device.pid?.toRadixString(16)} at UART ${JbdConstants.uartBaudRate} bps 8N1',
     );
 
     UsbPort? port;
     try {
-      port = await device.create().timeout(
-        JbdConstants.usbConnectTimeout,
-        onTimeout: () => throw JbdTimeoutException(
-          'Timed out waiting for USB permission or adapter open',
-        ),
-      );
+      port = await device
+          .create(_driverType(device))
+          .timeout(
+            JbdConstants.usbPermissionTimeout,
+            onTimeout: () => throw JbdTimeoutException(
+              'Timed out waiting for USB permission. Allow PH B Pack to access the USB-to-UART adapter.',
+            ),
+          );
     } catch (error) {
-      permissionNeeded = true;
+      permissionNeeded = _looksLikePermissionError(error);
       throw JbdProtocolException(
-        'USB permission needed or adapter could not be opened: $error',
+        permissionNeeded
+            ? 'USB permission denied. Allow PH B Pack to access the USB-to-UART adapter, then tap Connect USB again.'
+            : 'USB adapter could not be opened: $error',
       );
     }
 
@@ -154,6 +231,18 @@ class JbdUsbSerialService implements JbdTransport {
         'USB permission needed. Allow PH B Pack to access the USB-to-UART adapter.',
       );
     }
+
+    // usb_serial defaults to 115200 until parameters are set. Apply 9600 8N1
+    // and assert DTR/RTS before open so the first bytes leave at JBD baud.
+    await port.setPortParameters(
+      JbdConstants.uartBaudRate,
+      UsbPort.DATABITS_8,
+      UsbPort.STOPBITS_1,
+      UsbPort.PARITY_NONE,
+    );
+    await port.setFlowControl(UsbPort.FLOW_CONTROL_OFF);
+    await port.setDTR(true);
+    await port.setRTS(true);
 
     final opened = await port.open().timeout(
       JbdConstants.usbConnectTimeout,
@@ -173,22 +262,35 @@ class JbdUsbSerialService implements JbdTransport {
       UsbPort.PARITY_NONE,
     );
     await port.setFlowControl(UsbPort.FLOW_CONTROL_OFF);
+    await port.setDTR(true);
+    await port.setRTS(true);
 
     _device = device;
     _port = port;
     connectedName = _deviceName(device);
-    _rxSub = port.inputStream?.listen(
+    _rxByteCount = 0;
+    final input = port.inputStream;
+    if (input == null) {
+      await disconnect();
+      throw JbdProtocolException('USB serial RX stream is unavailable');
+    }
+    // Listen before the settle delay so a fast BMS reply is not missed.
+    _rxSub = input.listen(
       _onBytes,
       onError: (Object error) {
-        _log('USB RX error: $error');
+        _event('USB RX error: $error');
         _failPending(JbdProtocolException('USB serial read failed: $error'));
       },
       onDone: () {
-        _log('USB serial stream closed');
+        _event('USB serial stream closed');
         unawaited(_handleUnplug());
       },
     );
-    _log('USB UART ready (${connectedName ?? 'adapter'} / 9600 8N1)');
+    _event(
+      'USB UART port opened (${connectedName ?? 'adapter'} / ${JbdConstants.uartBaudRate} 8N1, DTR/RTS on)',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    flushRx();
   }
 
   @override
@@ -199,6 +301,7 @@ class JbdUsbSerialService implements JbdTransport {
     _rxSub = null;
     _assembler.clear();
     final port = _port;
+    final wasOpen = port != null;
     _port = null;
     _device = null;
     connectedName = null;
@@ -206,6 +309,9 @@ class JbdUsbSerialService implements JbdTransport {
       try {
         await port.close();
       } catch (_) {}
+    }
+    if (wasOpen) {
+      _event('USB UART port closed');
     }
   }
 
@@ -225,7 +331,7 @@ class JbdUsbSerialService implements JbdTransport {
         return await _transact(request, wait);
       } on JbdTimeoutException {
         if (!retryOnTimeout) rethrow;
-        _log('No reply, retrying ${request.hex}');
+        _event('No reply, retrying ${request.hex}');
         return await _transact(request, wait);
       }
     });
@@ -254,15 +360,20 @@ class JbdUsbSerialService implements JbdTransport {
     lastTxHex = txHex;
     lastRxHex = '';
     lastRxStatus = null;
+    _rxByteCount = 0;
     _log('TX $txHex');
     _emitPacket(UartDebugEntry(label: 'TX', hex: txHex));
 
     try {
       await _port!.write(bytes);
+      _event('USB TX flushed ${bytes.length} bytes');
       return await completer.future.timeout(timeout);
     } on TimeoutException {
+      final hint = _rxByteCount == 0
+          ? ' ${JbdConstants.usbNoRxHint}'
+          : '';
       throw JbdTimeoutException(
-        'No UART response for 0x${request.command.toRadixString(16)}. TX $txHex RX ${lastRxHex.isEmpty ? '--' : lastRxHex}',
+        'No UART response for 0x${request.command.toRadixString(16)}. TX $txHex RX ${lastRxHex.isEmpty ? '--' : lastRxHex}.$hint',
       );
     } catch (error) {
       if (error is JbdTimeoutException || error is JbdProtocolException) {
@@ -279,6 +390,7 @@ class JbdUsbSerialService implements JbdTransport {
 
   void _onBytes(Uint8List value) {
     if (value.isEmpty) return;
+    _rxByteCount += value.length;
     final rxHex = toHex(value);
     lastRxHex = rxHex;
     if (value.length >= 3 && value.first == JbdConstants.startByte) {
@@ -339,20 +451,25 @@ class JbdUsbSerialService implements JbdTransport {
     _assembler.clear();
     lastRxHex = '';
     lastRxStatus = null;
-    _log('Flushed stale UART RX bytes');
+    _rxByteCount = 0;
+    _event('Flushed stale UART RX bytes');
   }
 
   @override
   void logStep(String message) {
-    _log(message);
-    _emitPacket(UartDebugEntry(label: 'STEP', hex: message));
+    _event(message);
   }
 
   Future<void> _handleUnplug() async {
-    if (_port == null && _device == null) return;
+    if (_port == null && _device == null) {
+      onDevicesChanged?.call();
+      return;
+    }
     _failPending(JbdTimeoutException('USB cable unplugged'));
     await disconnect();
-    _log('USB-to-UART cable unplugged');
+    _event('USB-to-UART cable unplugged');
+    onUnplugged?.call();
+    onDevicesChanged?.call();
   }
 
   void _emitPacket(UartDebugEntry entry) {
@@ -370,6 +487,46 @@ class JbdUsbSerialService implements JbdTransport {
     _pendingCommand = null;
   }
 
+  bool _isSerialAdapter(UsbDevice device) {
+    final vid = device.vid ?? 0;
+    if (_serialVendorIds.contains(vid)) return true;
+    final label =
+        '${device.productName ?? ''} ${device.manufacturerName ?? ''}'
+            .toUpperCase();
+    const tokens = [
+      'CH340',
+      'CH341',
+      'CP210',
+      'FTDI',
+      'FT232',
+      'PL2303',
+      'USB-SERIAL',
+      'USB SERIAL',
+      'UART',
+    ];
+    return tokens.any(label.contains);
+  }
+
+  String _driverType(UsbDevice device) {
+    switch (device.vid ?? 0) {
+      case 0x1A86:
+        return UsbSerial.CH34x;
+      case 0x10C4:
+        return UsbSerial.CP210x;
+      case 0x0403:
+        return UsbSerial.FTDI;
+      case 0x067B:
+        return UsbSerial.PL2303;
+      default:
+        return '';
+    }
+  }
+
+  bool _looksLikePermissionError(Object error) {
+    final text = error.toString().toLowerCase();
+    return text.contains('permission') || text.contains('denied');
+  }
+
   String _deviceName(UsbDevice device) {
     final product = device.productName?.trim() ?? '';
     if (product.isNotEmpty) return product;
@@ -378,14 +535,30 @@ class JbdUsbSerialService implements JbdTransport {
     return 'USB UART ${device.vid ?? 0}:${device.pid ?? 0}';
   }
 
+  void _event(String message) {
+    _log(message);
+    _emitPacket(UartDebugEntry(label: 'STEP', hex: message));
+  }
+
   void _log(String message) {
     if (!_logController.isClosed) {
-      _logController.add(message);
+      _logController.add('${_stamp()} $message');
     }
+  }
+
+  String _stamp() {
+    final time = DateTime.now();
+    final hh = time.hour.toString().padLeft(2, '0');
+    final mm = time.minute.toString().padLeft(2, '0');
+    final ss = time.second.toString().padLeft(2, '0');
+    final ms = time.millisecond.toString().padLeft(3, '0');
+    return '$hh:$mm:$ss.$ms';
   }
 
   @override
   Future<void> dispose() async {
+    onDevicesChanged = null;
+    onUnplugged = null;
     await disconnect();
     await _usbSub?.cancel();
     await _responseController.close();
