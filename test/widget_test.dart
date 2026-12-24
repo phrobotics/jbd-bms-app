@@ -27,6 +27,7 @@ void main() {
     expect(find.text('PH B Pack'), findsOneWidget);
     expect(find.textContaining('9600 bps'), findsOneWidget);
     expect(find.text('Scan'), findsOneWidget);
+    expect(find.text('Auto-Reconnect'), findsOneWidget);
   });
 
   testWidgets('settings dark mode switch is saved for the next launch', (
@@ -56,6 +57,7 @@ void main() {
     );
     expect(find.text('Home Screen Widget'), findsOneWidget);
     expect(find.text('Pin to Home Screen'), findsOneWidget);
+    expect(find.text('Auto-Reconnect'), findsWidgets);
 
     final restored = ThemeController();
     await restored.load();

@@ -26,18 +26,23 @@ object WidgetStore {
             "FlutterSharedPreferences",
             Context.MODE_PRIVATE,
         )
+        val homeWidget = context.getSharedPreferences(
+            "HomeWidgetPreferences",
+            Context.MODE_PRIVATE,
+        )
         val keys = listOf(
             "connected", "soc", "voltage", "current", "power", "temp",
             "charging", "status", "updated_ms", "device",
             "theme", "opacity", "accent", "show_voltage", "show_current",
             "show_power", "show_temp", "show_updated", "layout",
-            "live_sync", "interval_s",
+            "live_sync", "interval_s", "link_state",
         )
         val result = mutableMapOf<String, String>()
         for (key in keys) {
             val native = stored[key]?.toString()
             val fromFlutter = flutter.all["flutter.ph_widget_$key"]?.toString()
-            result[key] = native ?: fromFlutter ?: ""
+            val fromHomeWidget = homeWidget.all[key]?.toString()
+            result[key] = native ?: fromHomeWidget ?: fromFlutter ?: ""
         }
         return result
     }

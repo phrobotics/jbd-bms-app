@@ -36,6 +36,8 @@ class ConnectionStatusPill extends StatelessWidget {
         return (scheme.primary, scheme.onPrimary);
       case BmsLinkStatus.permissionNeeded:
         return (const Color(0xFFB45309), Colors.white);
+      case BmsLinkStatus.reconnecting:
+        return (const Color(0xFFB45309), Colors.white);
       case BmsLinkStatus.disconnected:
         return (scheme.surfaceContainerHighest, scheme.onSurfaceVariant);
     }

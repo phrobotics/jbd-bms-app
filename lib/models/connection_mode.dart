@@ -16,6 +16,7 @@ enum BmsLinkStatus {
   connectedBle,
   connectedUsb,
   permissionNeeded,
+  reconnecting,
 }
 
 extension BmsLinkStatusLabel on BmsLinkStatus {
@@ -27,6 +28,8 @@ extension BmsLinkStatusLabel on BmsLinkStatus {
         return 'Connected via BLE';
       case BmsLinkStatus.permissionNeeded:
         return 'Permission Needed';
+      case BmsLinkStatus.reconnecting:
+        return 'Out of range — Reconnecting...';
       case BmsLinkStatus.disconnected:
         return 'Disconnected';
     }

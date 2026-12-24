@@ -1,4 +1,8 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:home_widget/home_widget.dart';
 
 import 'app_identity.dart';
 import 'screens/scan_screen.dart';
@@ -30,6 +34,7 @@ class _JbdBmsAppState extends State<JbdBmsApp> {
   late final bool _ownsController;
   late final bool _ownsThemeController;
   late final bool _ownsWidgetController;
+  StreamSubscription<Uri?>? _widgetClickSub;
 
   @override
   void initState() {
@@ -45,11 +50,14 @@ class _JbdBmsAppState extends State<JbdBmsApp> {
     _widgetController.refreshBms = () async {
       if (_controller.isConnected) {
         await _controller.refresh();
+      } else if (_controller.reconnecting) {
+        await _controller.tryReconnectNow();
       } else {
         await _widgetController.publishDisconnected();
       }
     };
     _controller.initialize();
+    unawaited(_listenForWidgetLaunch());
     if (_ownsThemeController) {
       _themeController.load();
     }
@@ -58,8 +66,26 @@ class _JbdBmsAppState extends State<JbdBmsApp> {
     }
   }
 
+  Future<void> _listenForWidgetLaunch() async {
+    if (kIsWeb) return;
+    try {
+      final launched = await HomeWidget.initiallyLaunchedFromHomeWidget();
+      if (launched != null) {
+        _controller.requestOpenRealtime();
+      }
+      _widgetClickSub = HomeWidget.widgetClicked.listen((uri) {
+        if (uri != null) {
+          _controller.requestOpenRealtime();
+        }
+      });
+    } catch (_) {
+      // Widget launch detection is unavailable in tests and desktop builds.
+    }
+  }
+
   @override
   void dispose() {
+    _widgetClickSub?.cancel();
     if (_ownsController) {
       _controller.dispose();
     }

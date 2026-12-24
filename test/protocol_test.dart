@@ -15,6 +15,8 @@ import 'package:jbd_bms/models/diagnostic_report.dart';
 import 'package:jbd_bms/models/widget_snapshot.dart';
 import 'package:jbd_bms/protocol/jbd_parameters.dart';
 import 'package:jbd_bms/protocol/jbd_password.dart';
+import 'package:jbd_bms/models/connection_mode.dart';
+import 'package:jbd_bms/services/last_bms_store.dart';
 import 'package:jbd_bms/services/widget_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -193,8 +195,38 @@ void main() {
       expect(restored.layout, WidgetLayoutStyle.compact);
       expect(restored.liveSync, isTrue);
       expect(restored.interval, WidgetUpdateInterval.seconds30);
+
+      final reconnecting = WidgetSnapshot.reconnecting(
+        info: info,
+        deviceName: 'JBD-TEST',
+        previous: snapshot,
+      );
+      expect(reconnecting.linkState, 'reconnecting');
+      expect(reconnecting.statusLabel, 'Reconnecting');
+      expect(reconnecting.socPercent, snapshot.socPercent);
     },
   );
+
+  test('last connected BMS is remembered for BLE auto-reconnect', () async {
+    final store = LastBmsStore();
+    await store.save(
+      deviceId: 'AA:BB:CC:DD:EE:FF',
+      name: 'JBD-TEST',
+      mode: BmsLinkMode.ble,
+    );
+    final loaded = await store.load();
+    expect(loaded, isNotNull);
+    expect(loaded!.deviceId, 'AA:BB:CC:DD:EE:FF');
+    expect(loaded.name, 'JBD-TEST');
+    expect(loaded.isBle, isTrue);
+    expect(loaded.autoReconnect, isTrue);
+
+    await store.setAutoReconnect(false);
+    expect((await store.load())!.autoReconnect, isFalse);
+
+    await store.forget();
+    expect(await store.load(), isNull);
+  });
 
   test('parses documented basic info response', () {
     final bytes = _hex(

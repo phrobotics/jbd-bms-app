@@ -5,6 +5,7 @@ import '../models/connection_mode.dart';
 import '../services/bms_controller.dart';
 import '../services/theme_controller.dart';
 import '../services/widget_controller.dart';
+import '../widgets/ble_reconnect_card.dart';
 import '../widgets/connection_status_pill.dart';
 import '../widgets/diagnostic_report_card.dart';
 import '../widgets/uart_alert_banner.dart';
@@ -31,6 +32,29 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onController);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onController());
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onController);
+    super.dispose();
+  }
+
+  void _onController() {
+    if (!mounted) return;
+    if (widget.controller.consumeOpenRealtime()) {
+      setState(() => _index = 0);
+    }
+    if (widget.controller.pendingBatteryOptimizationPrompt) {
+      showBatteryOptimizationPrompt(context, widget.controller);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -84,7 +108,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               IconButton(
                 tooltip: 'Disconnect',
-                onPressed: () => Navigator.of(context).maybePop(),
+                onPressed: () async {
+                  await widget.controller.userDisconnect();
+                  if (context.mounted) {
+                    Navigator.of(context).maybePop();
+                  }
+                },
                 icon: const Icon(Icons.link_off),
               ),
             ],
@@ -104,6 +133,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ],
                 ),
               ),
+              if (widget.controller.reconnecting)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: Text(
+                    widget.controller.statusMessage ??
+                        'Out of range — Reconnecting...',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                 child: UartAlertBanner(controller: widget.controller),

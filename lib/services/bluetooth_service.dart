@@ -54,6 +54,11 @@ class JbdBluetoothService implements JbdTransport {
   @override
   int? lastRxStatus;
 
+  /// Fired when the GATT link drops without an intentional disconnect.
+  void Function()? onUnexpectedDisconnect;
+
+  bool _intentionalDisconnect = true;
+
   Stream<JbdResponse> get responses => _responseController.stream;
   @override
   Stream<String> get logs => _logController.stream;
@@ -103,22 +108,79 @@ class JbdBluetoothService implements JbdTransport {
 
   Future<void> stopScan() => FlutterBluePlus.stopScan();
 
-  Future<void> connect(BluetoothDevice device) async {
+  BluetoothDevice deviceFromId(String id) => BluetoothDevice.fromId(id);
+
+  Future<JbdScanDevice?> findById(
+    String id, {
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    JbdScanDevice? found;
+    final needle = id.toLowerCase();
+    await FlutterBluePlus.startScan(timeout: timeout);
+    final sub = FlutterBluePlus.scanResults.listen((results) {
+      for (final result in results) {
+        if (result.device.remoteId.str.toLowerCase() == needle) {
+          found = _mapScanResult(result);
+        }
+      }
+    });
+    await Future<void>.delayed(timeout);
+    await FlutterBluePlus.stopScan();
+    await sub.cancel();
+    return found;
+  }
+
+  Future<void> connectById(String id, {bool autoConnect = false}) {
+    return connect(deviceFromId(id), autoConnect: autoConnect);
+  }
+
+  Future<void> connect(
+    BluetoothDevice device, {
+    bool autoConnect = false,
+  }) async {
     await disconnect();
+    _intentionalDisconnect = false;
     _log(
-      'Connecting to ${device.remoteId.str} at UART ${JbdConstants.uartBaudRate} bps',
+      'Connecting to ${device.remoteId.str} at UART ${JbdConstants.uartBaudRate} bps'
+      '${autoConnect ? ' (auto-connect)' : ''}',
     );
 
-    await device.connect(
-      license: License.nonprofit,
-      timeout: const Duration(seconds: 20),
-    );
+    if (autoConnect) {
+      await device.connect(
+        license: License.nonprofit,
+        timeout: const Duration(seconds: 30),
+        autoConnect: true,
+        mtu: null,
+      );
+      if (!device.isConnected) {
+        try {
+          await device.connectionState
+              .firstWhere(
+                (state) => state == BluetoothConnectionState.connected,
+              )
+              .timeout(const Duration(seconds: 20));
+        } on TimeoutException {
+          await disconnect();
+          throw JbdTimeoutException(
+            'Timed out waiting for ${device.remoteId.str} to come back in range',
+          );
+        }
+      }
+    } else {
+      await device.connect(
+        license: License.nonprofit,
+        timeout: const Duration(seconds: 20),
+      );
+    }
 
     _device = device;
     _connectionSub = device.connectionState.listen((state) {
       if (state == BluetoothConnectionState.disconnected) {
         _log('Device disconnected');
         _failPending(JbdTimeoutException('Bluetooth disconnected'));
+        if (!_intentionalDisconnect) {
+          onUnexpectedDisconnect?.call();
+        }
       }
     });
 
@@ -154,6 +216,7 @@ class JbdBluetoothService implements JbdTransport {
 
   @override
   Future<void> disconnect() async {
+    _intentionalDisconnect = true;
     _session++;
     _failPending(JbdTimeoutException('Disconnected'));
     await _notifySub?.cancel();

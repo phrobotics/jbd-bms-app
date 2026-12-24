@@ -16,7 +16,8 @@ class WidgetPreviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final live = snapshot.connected && !snapshot.isStale();
+    final live = snapshot.isLive && !snapshot.isStale();
+    final reconnecting = snapshot.isReconnecting;
     final demo = live
         ? snapshot
         : const WidgetSnapshot(
@@ -27,9 +28,10 @@ class WidgetPreviewCard extends StatelessWidget {
             powerW: 446.9,
             temperatureC: 26.4,
             charging: true,
-            statusLabel: 'Charging',
+            statusLabel: 'Live',
             updatedAtMs: 0,
             deviceName: 'PH B Pack',
+            linkState: 'live',
           );
     final display = live ? snapshot : demo;
     final dark = settings.theme != WidgetThemeStyle.light;
@@ -122,9 +124,30 @@ class WidgetPreviewCard extends StatelessWidget {
                   ),
                 )
               else
-                Text(
-                  display.statusLabel,
-                  style: TextStyle(color: muted, fontWeight: FontWeight.w600),
+                Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      margin: const EdgeInsets.only(right: 6),
+                      decoration: BoxDecoration(
+                        color: reconnecting
+                            ? const Color(0xFFF59E0B)
+                            : live
+                            ? const Color(0xFF22C55E)
+                            : const Color(0xFF9CA3AF),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    Text(
+                      reconnecting
+                          ? 'Reconnecting'
+                          : live
+                          ? 'Live'
+                          : 'Disconnected',
+                      style: TextStyle(color: muted, fontWeight: FontWeight.w600),
+                    ),
+                  ],
                 ),
             ],
           ),
@@ -183,9 +206,9 @@ class WidgetPreviewCard extends StatelessWidget {
           if (settings.showUpdated) ...[
             const SizedBox(height: 8),
             Text(
-              live
+              snapshot.updatedAtMs > 0
                   ? 'Last updated ${_formatTime(snapshot.updatedAtMs)}'
-                  : 'Disconnected / Tap to refresh',
+                  : 'Last updated --',
               style: TextStyle(color: muted, fontSize: 11),
             ),
           ],

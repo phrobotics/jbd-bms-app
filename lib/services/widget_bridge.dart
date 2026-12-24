@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:home_widget/home_widget.dart';
 
 /// Talks to the native Android widget, pin API, and live-sync service.
 class WidgetBridge {
@@ -27,6 +28,18 @@ class WidgetBridge {
       await _channel.invokeMethod<void>('updateWidget', payload);
     } on MissingPluginException {
       // Widget host is unavailable in tests and non-Android builds.
+    } on PlatformException {
+      // Keep the in-app UI running if the launcher rejects an update.
+    }
+    try {
+      for (final entry in payload.entries) {
+        await HomeWidget.saveWidgetData<String>(entry.key, entry.value);
+      }
+      await HomeWidget.updateWidget(
+        qualifiedAndroidName: 'com.jbd.jbd_bms.widget.BmsWidgetProvider',
+      );
+    } on MissingPluginException {
+      // home_widget is unavailable in tests.
     } on PlatformException {
       // Keep the in-app UI running if the launcher rejects an update.
     }

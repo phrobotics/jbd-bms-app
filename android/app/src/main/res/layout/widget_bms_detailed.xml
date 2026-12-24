@@ -75,12 +75,19 @@
             android:src="@drawable/ic_widget_bolt"
             android:visibility="gone" />
 
+        <View
+            android:id="@+id/widget_status_dot"
+            android:layout_width="8dp"
+            android:layout_height="8dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/widget_status_dot" />
+
         <TextView
             android:id="@+id/widget_status"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:text="Idle"
+            android:text="Disconnected"
             android:textColor="#C5D0C8"
             android:textSize="13sp"
             android:textStyle="bold" />

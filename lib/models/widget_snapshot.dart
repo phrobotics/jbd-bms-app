@@ -13,6 +13,7 @@ class WidgetSnapshot {
     required this.statusLabel,
     required this.updatedAtMs,
     this.deviceName,
+    this.linkState = 'disconnected',
   });
 
   final bool connected;
@@ -25,6 +26,10 @@ class WidgetSnapshot {
   final String statusLabel;
   final int updatedAtMs;
   final String? deviceName;
+  final String linkState;
+
+  bool get isLive => linkState == 'live';
+  bool get isReconnecting => linkState == 'reconnecting';
 
   static const disconnected = WidgetSnapshot(
     connected: false,
@@ -36,6 +41,7 @@ class WidgetSnapshot {
     charging: false,
     statusLabel: 'Disconnected',
     updatedAtMs: 0,
+    linkState: 'disconnected',
   );
 
   factory WidgetSnapshot.fromBasicInfo(
@@ -44,13 +50,6 @@ class WidgetSnapshot {
     String? deviceName,
     DateTime? updatedAt,
   }) {
-    final status = !connected
-        ? 'Disconnected'
-        : info.isCharging
-        ? 'Charging'
-        : info.isDischarging
-        ? 'Discharging'
-        : 'Idle';
     return WidgetSnapshot(
       connected: connected,
       socPercent: info.socPercent.clamp(0, 100),
@@ -61,14 +60,55 @@ class WidgetSnapshot {
           ? null
           : info.temperaturesC.first,
       charging: connected && info.isCharging,
-      statusLabel: status,
+      statusLabel: connected ? 'Live' : 'Disconnected',
       updatedAtMs: (updatedAt ?? DateTime.now()).millisecondsSinceEpoch,
       deviceName: deviceName,
+      linkState: connected ? 'live' : 'disconnected',
+    );
+  }
+
+  factory WidgetSnapshot.reconnecting({
+    BasicInfo? info,
+    String? deviceName,
+    WidgetSnapshot? previous,
+  }) {
+    if (info != null) {
+      return WidgetSnapshot(
+        connected: false,
+        socPercent: info.socPercent.clamp(0, 100),
+        voltageV: info.packVoltageV,
+        currentA: info.currentA,
+        powerW: info.packVoltageV * info.currentA,
+        temperatureC: info.temperaturesC.isEmpty
+            ? null
+            : info.temperaturesC.first,
+        charging: false,
+        statusLabel: 'Reconnecting',
+        updatedAtMs: previous?.updatedAtMs ??
+            DateTime.now().millisecondsSinceEpoch,
+        deviceName: deviceName,
+        linkState: 'reconnecting',
+      );
+    }
+    final last = previous ?? disconnected;
+    return WidgetSnapshot(
+      connected: false,
+      socPercent: last.socPercent,
+      voltageV: last.voltageV,
+      currentA: last.currentA,
+      powerW: last.powerW,
+      temperatureC: last.temperatureC,
+      charging: false,
+      statusLabel: 'Reconnecting',
+      updatedAtMs: last.updatedAtMs,
+      deviceName: deviceName ?? last.deviceName,
+      linkState: 'reconnecting',
     );
   }
 
   bool isStale({Duration maxAge = const Duration(minutes: 3)}) {
-    if (!connected || updatedAtMs <= 0) return true;
+    if (updatedAtMs <= 0) return true;
+    if (!isLive && !isReconnecting) return true;
     final age = DateTime.now().millisecondsSinceEpoch - updatedAtMs;
     return age > maxAge.inMilliseconds;
   }
@@ -85,6 +125,7 @@ class WidgetSnapshot {
       'status': statusLabel,
       'updated_ms': '$updatedAtMs',
       'device': deviceName ?? '',
+      'link_state': linkState,
     };
   }
 
@@ -101,6 +142,9 @@ class WidgetSnapshot {
       statusLabel: prefs['status'] ?? 'Disconnected',
       updatedAtMs: int.tryParse(prefs['updated_ms'] ?? '') ?? 0,
       deviceName: (prefs['device'] ?? '').isEmpty ? null : prefs['device'],
+      linkState: (prefs['link_state'] ?? '').isEmpty
+          ? (prefs['connected'] == 'true' ? 'live' : 'disconnected')
+          : prefs['link_state']!,
     );
   }
 }

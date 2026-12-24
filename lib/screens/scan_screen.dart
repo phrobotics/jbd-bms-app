@@ -7,11 +7,12 @@ import '../services/bluetooth_service.dart';
 import '../services/bms_controller.dart';
 import '../services/theme_controller.dart';
 import '../services/widget_controller.dart';
+import '../widgets/ble_reconnect_card.dart';
 import '../widgets/connection_mode_switcher.dart';
 import 'dashboard_screen.dart';
 import 'settings_screen.dart';
 
-class ScanScreen extends StatelessWidget {
+class ScanScreen extends StatefulWidget {
   const ScanScreen({
     super.key,
     required this.controller,
@@ -22,6 +23,54 @@ class ScanScreen extends StatelessWidget {
   final BmsController controller;
   final ThemeController themeController;
   final WidgetController widgetController;
+
+  @override
+  State<ScanScreen> createState() => _ScanScreenState();
+}
+
+class _ScanScreenState extends State<ScanScreen> {
+  bool _dashboardOpen = false;
+
+  BmsController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    controller.addListener(_onController);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _maybeOpenRealtime();
+      _maybePromptBattery();
+    });
+  }
+
+  @override
+  void dispose() {
+    controller.removeListener(_onController);
+    super.dispose();
+  }
+
+  void _onController() {
+    if (!mounted) return;
+    _maybeOpenRealtime();
+    _maybePromptBattery();
+  }
+
+  Future<void> _maybePromptBattery() async {
+    if (!mounted || !controller.pendingBatteryOptimizationPrompt) return;
+    await showBatteryOptimizationPrompt(context, controller);
+  }
+
+  Future<void> _maybeOpenRealtime() async {
+    if (!mounted || _dashboardOpen) return;
+    if (!controller.openRealtimeRequested) return;
+    if (!(controller.isConnected ||
+        controller.reconnecting ||
+        controller.basicInfo != null)) {
+      return;
+    }
+    controller.consumeOpenRealtime();
+    await _openDashboard();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -45,9 +94,9 @@ class ScanScreen extends StatelessWidget {
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => SettingsScreen(
-                        themeController: themeController,
+                        themeController: widget.themeController,
                         controller: controller,
-                        widgetController: widgetController,
+                        widgetController: widget.widgetController,
                       ),
                     ),
                   );
@@ -79,6 +128,11 @@ class ScanScreen extends StatelessWidget {
                                   ? 'Plug in a USB-to-UART adapter, then connect.'
                                   : 'Scan for a JBD / Xiaoxiang Bluetooth module, then connect.'),
                           style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                        const SizedBox(height: 8),
+                        BleReconnectControls(
+                          controller: controller,
+                          onOpenRealtime: _openDashboard,
                         ),
                       ],
                     ),
@@ -154,16 +208,27 @@ class ScanScreen extends StatelessWidget {
 
   Future<void> _openDashboardIfConnected(BuildContext context) async {
     if (!controller.isConnected) return;
+    await _openDashboard();
+  }
+
+  Future<void> _openDashboard() async {
+    if (_dashboardOpen || !mounted) return;
+    _dashboardOpen = true;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => DashboardScreen(
           controller: controller,
-          themeController: themeController,
-          widgetController: widgetController,
+          themeController: widget.themeController,
+          widgetController: widget.widgetController,
         ),
       ),
     );
-    await controller.disconnect();
+    _dashboardOpen = false;
+    if (!mounted) return;
+    if (controller.connectionMode == BmsLinkMode.usb &&
+        controller.isConnected) {
+      await controller.disconnect();
+    }
   }
 }
 

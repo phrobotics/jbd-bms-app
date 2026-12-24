@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/basic_info.dart';
 import '../models/battery_chemistry.dart';
@@ -19,6 +21,7 @@ import '../protocol/jbd_password.dart';
 import '../protocol/uart_debug_entry.dart';
 import 'bluetooth_service.dart';
 import 'jbd_transport.dart';
+import 'last_bms_store.dart';
 import 'permission_service.dart';
 import 'usb_serial_service.dart';
 import 'widget_controller.dart';
@@ -28,14 +31,17 @@ class BmsController extends ChangeNotifier {
     JbdBluetoothService? bluetooth,
     JbdUsbSerialService? usb,
     PermissionService? permissions,
+    LastBmsStore? lastBmsStore,
     this.widgets,
   }) : bluetooth = bluetooth ?? JbdBluetoothService(),
        usb = usb ?? JbdUsbSerialService(),
-       permissions = permissions ?? PermissionService();
+       permissions = permissions ?? PermissionService(),
+       lastBmsStore = lastBmsStore ?? LastBmsStore();
 
   final JbdBluetoothService bluetooth;
   final JbdUsbSerialService usb;
   final PermissionService permissions;
+  final LastBmsStore lastBmsStore;
   final DiagnosticReportStore diagnostics = DiagnosticReportStore();
   WidgetController? widgets;
 
@@ -69,6 +75,14 @@ class BmsController extends ChangeNotifier {
   int? lastFactoryStatus;
   String? sessionPassword;
   List<JbdUsbDeviceInfo> usbDevices = [];
+  bool autoReconnectEnabled = false;
+  bool reconnectPaused = false;
+  bool reconnecting = false;
+  bool openRealtimeRequested = false;
+  bool pendingBatteryOptimizationPrompt = false;
+  String? rememberedDeviceId;
+  String? rememberedDeviceName;
+  BmsLinkMode rememberedMode = BmsLinkMode.ble;
 
   /// UI hook used to pause a write and collect the BMS password after auto-try fails.
   Future<String?> Function()? passwordPrompt;
@@ -79,8 +93,13 @@ class BmsController extends ChangeNotifier {
   StreamSubscription<UartDebugEntry>? _blePacketSub;
   StreamSubscription<UartDebugEntry>? _usbPacketSub;
   Timer? _pollTimer;
+  Timer? _reconnectTimer;
   Future<void>? _refreshFuture;
   int _pollPauseCount = 0;
+  int _reconnectAttempt = 0;
+  bool _reconnectInFlight = false;
+  bool _handlingLinkLoss = false;
+  static const _reconnectBackoffSeconds = [2, 4, 8, 16, 30];
 
   JbdTransport get transport =>
       connectionMode == BmsLinkMode.usb ? usb : bluetooth;
@@ -95,8 +114,14 @@ class BmsController extends ChangeNotifier {
     }
     if (usb.isConnected) return BmsLinkStatus.connectedUsb;
     if (bluetooth.isConnected) return BmsLinkStatus.connectedBle;
+    if (reconnecting) return BmsLinkStatus.reconnecting;
     return BmsLinkStatus.disconnected;
   }
+
+  bool get hasRememberedBle =>
+      rememberedMode == BmsLinkMode.ble &&
+      rememberedDeviceId != null &&
+      rememberedDeviceId!.isNotEmpty;
 
   int get cellCount {
     final configured = parameters?.cellCount ?? 0;
@@ -120,7 +145,45 @@ class BmsController extends ChangeNotifier {
     _usbLogSub ??= usb.logs.listen(_appendLog);
     _blePacketSub ??= bluetooth.packets.listen(_appendPacket);
     _usbPacketSub ??= usb.packets.listen(_appendPacket);
+    bluetooth.onUnexpectedDisconnect = _onBleLinkLost;
     await usb.startWatching();
+    await restoreLastBms();
+  }
+
+  Future<void> restoreLastBms() async {
+    final record = await lastBmsStore.load();
+    if (record == null) return;
+    rememberedDeviceId = record.deviceId;
+    rememberedDeviceName = record.name;
+    rememberedMode = record.mode;
+    autoReconnectEnabled = record.autoReconnect;
+    notifyListeners();
+    if (record.isBle &&
+        record.autoReconnect &&
+        !reconnectPaused &&
+        !bluetooth.isConnected &&
+        connectionMode == BmsLinkMode.ble) {
+      reconnecting = true;
+      statusMessage = 'Out of range — Reconnecting...';
+      notifyListeners();
+      await widgets?.publishReconnecting(
+        info: basicInfo,
+        deviceName: rememberedDeviceName,
+      );
+      await widgets?.setBleMonitoring(true);
+      unawaited(tryReconnectNow());
+    }
+  }
+
+  void requestOpenRealtime() {
+    openRealtimeRequested = true;
+    notifyListeners();
+  }
+
+  bool consumeOpenRealtime() {
+    if (!openRealtimeRequested) return false;
+    openRealtimeRequested = false;
+    return true;
   }
 
   void _appendLog(String line) {
@@ -183,6 +246,8 @@ class BmsController extends ChangeNotifier {
 
   Future<void> setConnectionMode(BmsLinkMode mode) async {
     if (connectionMode == mode) return;
+    _cancelReconnect();
+    reconnecting = false;
     if (isConnected) {
       await disconnect();
     }
@@ -203,6 +268,8 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<void> connect(JbdScanDevice scanDevice) async {
+    reconnectPaused = false;
+    _cancelReconnect();
     connecting = true;
     lastError = null;
     connectionMode = BmsLinkMode.ble;
@@ -212,22 +279,66 @@ class BmsController extends ChangeNotifier {
     try {
       await stopScan();
       await usb.disconnect();
-      await bluetooth.connect(scanDevice.device);
-      deviceName = scanDevice.name;
-      macAddress = scanDevice.id;
-      await refresh();
-      await readHardwareVersion();
-      await readParameters();
-      _startPolling();
-      statusMessage = 'Connected to ${scanDevice.name}';
+      await _openBleSession(
+        device: scanDevice.device,
+        name: scanDevice.name,
+        id: scanDevice.id,
+      );
     } catch (error) {
       lastError = error.toString();
       statusMessage = 'Connection failed';
+      reconnecting = false;
       await bluetooth.disconnect();
     } finally {
       connecting = false;
       notifyListeners();
     }
+  }
+
+  Future<void> connectRemembered() async {
+    final id = rememberedDeviceId;
+    if (id == null || rememberedMode != BmsLinkMode.ble) return;
+    reconnectPaused = false;
+    autoReconnectEnabled = true;
+    await lastBmsStore.setAutoReconnect(true);
+    connectionMode = BmsLinkMode.ble;
+    reconnecting = true;
+    statusMessage = 'Connecting to ${rememberedDeviceName ?? id}...';
+    notifyListeners();
+    await tryReconnectNow();
+  }
+
+  Future<void> _openBleSession({
+    required BluetoothDevice device,
+    required String name,
+    required String id,
+    bool autoConnect = false,
+  }) async {
+    if (!bluetooth.isConnected) {
+      await bluetooth.connect(device, autoConnect: autoConnect);
+    }
+    deviceName = name;
+    macAddress = id;
+    rememberedDeviceId = id;
+    rememberedDeviceName = name;
+    rememberedMode = BmsLinkMode.ble;
+    autoReconnectEnabled = true;
+    reconnectPaused = false;
+    reconnecting = false;
+    _reconnectAttempt = 0;
+    await lastBmsStore.save(
+      deviceId: id,
+      name: name,
+      mode: BmsLinkMode.ble,
+      autoReconnect: true,
+    );
+    await refresh();
+    await readHardwareVersion();
+    await readParameters();
+    _startPolling();
+    statusMessage = 'Connected to $name';
+    await widgets?.setBleMonitoring(true);
+    await _maybePromptBatteryOptimization();
   }
 
   Future<bool> connectUsb({int? deviceId}) async {
@@ -239,10 +350,22 @@ class BmsController extends ChangeNotifier {
 
     try {
       await stopScan();
+      _cancelReconnect();
+      reconnecting = false;
+      await widgets?.setBleMonitoring(false);
       await bluetooth.disconnect();
       await usb.connect(deviceId: deviceId);
       deviceName = usb.connectedName ?? 'USB UART';
       macAddress = 'USB-OTG';
+      rememberedDeviceId = 'USB-OTG';
+      rememberedDeviceName = deviceName;
+      rememberedMode = BmsLinkMode.usb;
+      await lastBmsStore.save(
+        deviceId: 'USB-OTG',
+        name: deviceName ?? 'USB UART',
+        mode: BmsLinkMode.usb,
+        autoReconnect: autoReconnectEnabled,
+      );
       await refresh();
       await readHardwareVersion();
       await readParameters();
@@ -275,11 +398,120 @@ class BmsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> userDisconnect() async {
+    reconnectPaused = true;
+    reconnecting = false;
+    _cancelReconnect();
+    await widgets?.setBleMonitoring(false);
+    await disconnect();
+  }
+
+  Future<void> forgetBms() async {
+    reconnectPaused = false;
+    reconnecting = false;
+    autoReconnectEnabled = false;
+    rememberedDeviceId = null;
+    rememberedDeviceName = null;
+    rememberedMode = BmsLinkMode.ble;
+    _cancelReconnect();
+    await lastBmsStore.forget();
+    await widgets?.setBleMonitoring(false);
+    await disconnect();
+  }
+
+  Future<void> setAutoReconnect(bool enabled) async {
+    autoReconnectEnabled = enabled;
+    await lastBmsStore.setAutoReconnect(enabled);
+    if (!enabled) {
+      _cancelReconnect();
+      if (reconnecting) {
+        reconnecting = false;
+        await widgets?.setBleMonitoring(false);
+        await widgets?.publishDisconnected();
+        statusMessage = 'Disconnected';
+      }
+    } else if (!isConnected &&
+        hasRememberedBle &&
+        !reconnectPaused &&
+        connectionMode == BmsLinkMode.ble) {
+      reconnecting = true;
+      statusMessage = 'Out of range — Reconnecting...';
+      unawaited(tryReconnectNow());
+    }
+    notifyListeners();
+  }
+
+  Future<void> tryReconnectNow() async {
+    if (_reconnectInFlight || connecting || bluetooth.isConnected) return;
+    if (!reconnecting || reconnectPaused || !autoReconnectEnabled) return;
+    if (connectionMode != BmsLinkMode.ble || !hasRememberedBle) return;
+
+    final id = rememberedDeviceId!;
+    final name = rememberedDeviceName ?? id;
+    _reconnectInFlight = true;
+    connecting = true;
+    statusMessage = 'Out of range — Reconnecting...';
+    notifyListeners();
+
+    try {
+      final permission = await permissions.ensureBluetoothPermissions();
+      if (!permission.granted) {
+        throw JbdProtocolException('Bluetooth permissions are required');
+      }
+      try {
+        await bluetooth.connectById(id, autoConnect: true);
+      } catch (_) {
+        await bluetooth.disconnect();
+        final found = await bluetooth.findById(id);
+        if (found == null) {
+          throw JbdTimeoutException('BMS $id is not in range');
+        }
+        await bluetooth.connect(found.device);
+      }
+      await _openBleSession(
+        device: bluetooth.connectedDevice ?? bluetooth.deviceFromId(id),
+        name: name,
+        id: id,
+      );
+    } catch (_) {
+      lastError = null;
+      statusMessage = 'Out of range — Reconnecting...';
+      await bluetooth.disconnect();
+      await widgets?.publishReconnecting(
+        info: basicInfo,
+        deviceName: name,
+      );
+      _scheduleReconnect();
+    } finally {
+      connecting = false;
+      _reconnectInFlight = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> acceptBatteryOptimizationPrompt() async {
+    pendingBatteryOptimizationPrompt = false;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('ph_battery_opt_prompted', true);
+    await permissions.requestIgnoreBatteryOptimizations();
+    notifyListeners();
+  }
+
+  Future<void> dismissBatteryOptimizationPrompt() async {
+    pendingBatteryOptimizationPrompt = false;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('ph_battery_opt_prompted', true);
+    notifyListeners();
+  }
+
   Future<void> disconnect() async {
     _pollPauseCount = 0;
     _pollTimer?.cancel();
     _pollTimer = null;
     polling = false;
+    if (!reconnecting) {
+      _cancelReconnect();
+    }
     await bluetooth.disconnect();
     await usb.disconnect();
     basicInfo = null;
@@ -338,7 +570,14 @@ class BmsController extends ChangeNotifier {
     } catch (error) {
       lastError = error.toString();
       if (!isConnected) {
-        await widgets?.publishDisconnected();
+        if (reconnecting) {
+          await widgets?.publishReconnecting(
+            info: basicInfo,
+            deviceName: deviceName ?? rememberedDeviceName,
+          );
+        } else {
+          await widgets?.publishDisconnected();
+        }
       }
     }
     notifyListeners();
@@ -1238,9 +1477,73 @@ class BmsController extends ChangeNotifier {
 
   Future<void> openPermissionSettings() => permissions.openSettings();
 
+  void _onBleLinkLost() {
+    unawaited(_handleBleLinkLost());
+  }
+
+  Future<void> _handleBleLinkLost() async {
+    if (connectionMode != BmsLinkMode.ble) return;
+    if (_handlingLinkLoss || _reconnectInFlight) return;
+    _handlingLinkLoss = true;
+    try {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      polling = false;
+      await bluetooth.disconnect();
+      if (autoReconnectEnabled &&
+          !reconnectPaused &&
+          hasRememberedBle &&
+          connectionMode == BmsLinkMode.ble) {
+        reconnecting = true;
+        lastError = null;
+        statusMessage = 'Out of range — Reconnecting...';
+        notifyListeners();
+        await widgets?.publishReconnecting(
+          info: basicInfo,
+          deviceName: deviceName ?? rememberedDeviceName,
+        );
+        await widgets?.setBleMonitoring(true);
+        _scheduleReconnect();
+      } else {
+        await disconnect();
+      }
+    } finally {
+      _handlingLinkLoss = false;
+    }
+  }
+
+  void _scheduleReconnect() {
+    if (!reconnecting || reconnectPaused || !autoReconnectEnabled) return;
+    final index = _reconnectAttempt.clamp(
+      0,
+      _reconnectBackoffSeconds.length - 1,
+    );
+    final seconds = _reconnectBackoffSeconds[index];
+    _reconnectAttempt++;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(Duration(seconds: seconds), () {
+      unawaited(tryReconnectNow());
+    });
+  }
+
+  void _cancelReconnect() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _reconnectAttempt = 0;
+  }
+
+  Future<void> _maybePromptBatteryOptimization() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('ph_battery_opt_prompted') == true) return;
+    pendingBatteryOptimizationPrompt = true;
+    notifyListeners();
+  }
+
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _reconnectTimer?.cancel();
+    bluetooth.onUnexpectedDisconnect = null;
     _scanSub?.cancel();
     _bleLogSub?.cancel();
     _usbLogSub?.cancel();

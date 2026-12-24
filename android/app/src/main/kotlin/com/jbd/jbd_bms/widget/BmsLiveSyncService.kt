@@ -72,8 +72,8 @@ class BmsLiveSyncService : Service() {
             Notification.Builder(this)
         }
         val notification = builder
-            .setContentTitle("PH B Pack")
-            .setContentText("Live BMS widget sync is on")
+            .setContentTitle("PH B Pack — Monitoring BMS")
+            .setContentText("Watching the last connected battery pack")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(launch)
             .setOngoing(true)

@@ -40,6 +40,22 @@ class PermissionService {
     );
   }
 
+  Future<void> ensureNotificationPermission() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    final status = await Permission.notification.status;
+    if (status.isDenied) {
+      await Permission.notification.request();
+    }
+  }
+
+  Future<void> requestIgnoreBatteryOptimizations() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    final status = await Permission.ignoreBatteryOptimizations.status;
+    if (!status.isGranted) {
+      await Permission.ignoreBatteryOptimizations.request();
+    }
+  }
+
   Future<bool> openSettings() => openAppSettings();
 }
 

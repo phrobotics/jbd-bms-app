@@ -18,6 +18,7 @@ class WidgetController extends ChangeNotifier {
   Future<void> Function()? refreshBms;
   bool pinSupported = false;
   String? pinHint;
+  bool bleMonitoring = false;
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -34,6 +35,7 @@ class WidgetController extends ChangeNotifier {
         'status',
         'updated_ms',
         'device',
+        'link_state',
       ])
         key: prefs.getString('ph_widget_$key') ?? '',
     });
@@ -51,13 +53,13 @@ class WidgetController extends ChangeNotifier {
     settings = next;
     notifyListeners();
     await settings.save();
-    if (settings.liveSync) {
-      await _ensureNotificationPermission();
-      await bridge.startLiveSync(intervalSeconds: settings.interval.seconds);
-    } else {
-      await bridge.stopLiveSync();
-    }
+    await _syncForegroundService();
     await _pushNative();
+  }
+
+  Future<void> setBleMonitoring(bool enabled) async {
+    bleMonitoring = enabled;
+    await _syncForegroundService();
   }
 
   Future<void> publishFromBms(
@@ -79,6 +81,20 @@ class WidgetController extends ChangeNotifier {
 
   Future<void> publishDisconnected() {
     return publishFromBms(null, connected: false);
+  }
+
+  Future<void> publishReconnecting({
+    BasicInfo? info,
+    String? deviceName,
+  }) async {
+    snapshot = WidgetSnapshot.reconnecting(
+      info: info,
+      deviceName: deviceName,
+      previous: snapshot,
+    );
+    notifyListeners();
+    await _saveSnapshot();
+    await _pushNative();
   }
 
   Future<bool> pinToHome() async {
@@ -115,6 +131,15 @@ class WidgetController extends ChangeNotifier {
       },
       ...settings.toPrefs(),
     });
+  }
+
+  Future<void> _syncForegroundService() async {
+    if (settings.liveSync || bleMonitoring) {
+      await _ensureNotificationPermission();
+      await bridge.startLiveSync(intervalSeconds: settings.interval.seconds);
+    } else {
+      await bridge.stopLiveSync();
+    }
   }
 
   Future<void> _ensureNotificationPermission() async {

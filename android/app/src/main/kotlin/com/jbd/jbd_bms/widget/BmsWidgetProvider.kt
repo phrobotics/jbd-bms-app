@@ -2,25 +2,29 @@ package com.jbd.jbd_bms.widget
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
 import com.jbd.jbd_bms.MainActivity
 import com.jbd.jbd_bms.R
+import es.antonborri.home_widget.HomeWidgetLaunchIntent
+import es.antonborri.home_widget.HomeWidgetProvider
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class BmsWidgetProvider : AppWidgetProvider() {
+class BmsWidgetProvider : HomeWidgetProvider() {
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray,
+        widgetData: SharedPreferences,
     ) {
         for (id in appWidgetIds) {
             updateWidget(context, appWidgetManager, id)
@@ -80,12 +84,15 @@ class BmsWidgetProvider : AppWidgetProvider() {
             data: Map<String, String>,
             compact: Boolean,
         ) {
-            val connected = WidgetStore.flag(data, "connected", false)
+            val linkState = WidgetStore.get(data, "link_state").ifEmpty {
+                if (WidgetStore.flag(data, "connected", false)) "live" else "disconnected"
+            }
+            val live = linkState == "live"
+            val reconnecting = linkState == "reconnecting"
             val updatedMs = WidgetStore.get(data, "updated_ms", "0").toLongOrNull() ?: 0L
-            val stale = !connected || updatedMs <= 0L ||
-                System.currentTimeMillis() - updatedMs > 3 * 60 * 1000
+            val hasReading = updatedMs > 0L
             val soc = WidgetStore.get(data, "soc", "0").toIntOrNull()?.coerceIn(0, 100) ?: 0
-            val charging = !stale && WidgetStore.flag(data, "charging", false)
+            val charging = live && WidgetStore.flag(data, "charging", false)
             val theme = WidgetStore.get(data, "theme", "dark")
             val opacity = WidgetStore.get(data, "opacity", "0.92").toFloatOrNull() ?: 0.92f
             val accent = parseColor(WidgetStore.get(data, "accent", "green"))
@@ -96,6 +103,16 @@ class BmsWidgetProvider : AppWidgetProvider() {
                 soc > 50 -> Color.parseColor("#22C55E")
                 soc >= 20 -> Color.parseColor("#F59E0B")
                 else -> Color.parseColor("#EF4444")
+            }
+            val statusLabel = when {
+                live -> "Live"
+                reconnecting -> "Reconnecting"
+                else -> "Disconnected"
+            }
+            val statusColor = when {
+                live -> Color.parseColor("#22C55E")
+                reconnecting -> Color.parseColor("#F59E0B")
+                else -> Color.parseColor("#9CA3AF")
             }
 
             val bg = when (theme) {
@@ -113,17 +130,14 @@ class BmsWidgetProvider : AppWidgetProvider() {
             views.setInt(R.id.widget_refresh, "setColorFilter", muted)
             views.setTextColor(R.id.widget_title, muted)
             views.setTextColor(R.id.widget_soc, socColor)
-            views.setTextColor(R.id.widget_status, if (charging) accent else muted)
+            views.setTextColor(R.id.widget_status, statusColor)
+            views.setInt(R.id.widget_status_dot, "setBackgroundColor", statusColor)
             views.setTextViewText(
                 R.id.widget_title,
                 WidgetStore.get(data, "device", "PH B Pack"),
             )
-            views.setTextViewText(R.id.widget_soc, if (stale) "--%" else "$soc%")
-            views.setTextViewText(
-                R.id.widget_status,
-                if (stale) "Disconnected / Tap to refresh"
-                else WidgetStore.get(data, "status", "Idle"),
-            )
+            views.setTextViewText(R.id.widget_soc, if (hasReading) "$soc%" else "--%")
+            views.setTextViewText(R.id.widget_status, statusLabel)
             views.setViewVisibility(
                 R.id.widget_charge_icon,
                 if (charging) View.VISIBLE else View.GONE,
@@ -139,35 +153,52 @@ class BmsWidgetProvider : AppWidgetProvider() {
                 else -> R.id.widget_progress_red
             }
             views.setViewVisibility(progressId, View.VISIBLE)
-            views.setProgressBar(progressId, 100, if (stale) 0 else soc, false)
+            views.setProgressBar(progressId, 100, if (hasReading) soc else 0, false)
 
-            if (!compact) {
+            val voltageText = if (hasReading) {
+                "${WidgetStore.get(data, "voltage", "--")} V"
+            } else {
+                "-- V"
+            }
+            val currentText = if (hasReading) {
+                "${WidgetStore.get(data, "current", "--")} A"
+            } else {
+                "-- A"
+            }
+            if (compact) {
+                views.setTextColor(R.id.widget_voltage, fg)
+                views.setTextColor(R.id.widget_current, fg)
+                views.setTextViewText(R.id.widget_voltage, voltageText)
+                views.setTextViewText(R.id.widget_current, currentText)
+            } else {
                 bindStat(
                     views, R.id.widget_voltage, R.id.widget_voltage_label,
                     WidgetStore.flag(data, "show_voltage"),
                     "Voltage",
-                    if (stale) "--" else "${WidgetStore.get(data, "voltage", "--")} V",
+                    voltageText,
                     fg, muted,
                 )
                 bindStat(
                     views, R.id.widget_current, R.id.widget_current_label,
                     WidgetStore.flag(data, "show_current"),
                     "Current",
-                    if (stale) "--" else "${WidgetStore.get(data, "current", "--")} A",
+                    currentText,
                     fg, muted,
                 )
                 bindStat(
                     views, R.id.widget_power, R.id.widget_power_label,
                     WidgetStore.flag(data, "show_power"),
                     "Power",
-                    if (stale) "--" else "${WidgetStore.get(data, "power", "--")} W",
+                    if (hasReading) "${WidgetStore.get(data, "power", "--")} W" else "--",
                     fg, muted,
                 )
                 bindStat(
                     views, R.id.widget_temp, R.id.widget_temp_label,
                     WidgetStore.flag(data, "show_temp"),
                     "Temp",
-                    if (stale) "--" else {
+                    if (!hasReading) {
+                        "--"
+                    } else {
                         val temp = WidgetStore.get(data, "temp")
                         if (temp.isEmpty()) "--" else "$temp °C"
                     },
@@ -184,18 +215,17 @@ class BmsWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(
                 R.id.widget_updated,
                 when {
-                    stale -> "Disconnected / Tap to refresh"
+                    reconnecting && updatedMs > 0L ->
+                        "Out of range · Last updated ${formatTime(updatedMs)}"
                     updatedMs <= 0L -> "Last updated --"
                     else -> "Last updated ${formatTime(updatedMs)}"
                 },
             )
 
-            val openApp = PendingIntent.getActivity(
+            val openApp = HomeWidgetLaunchIntent.getActivity(
                 context,
-                1,
-                Intent(context, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                MainActivity::class.java,
+                Uri.parse("phbpack://realtime"),
             )
             views.setOnClickPendingIntent(R.id.widget_root, openApp)
 
