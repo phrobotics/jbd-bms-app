@@ -35,6 +35,7 @@ class ConnectionModeSwitcher extends StatelessWidget {
                     icon: Icon(Icons.usb),
                   ),
                 ],
+                showSelectedIcon: false,
                 selected: {controller.connectionMode},
                 onSelectionChanged: controller.connecting
                     ? null

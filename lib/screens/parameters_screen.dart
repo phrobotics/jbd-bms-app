@@ -6,14 +6,30 @@ import '../models/bms_parameters.dart';
 import '../models/factory_defaults.dart';
 import '../protocol/jbd_constants.dart';
 import '../protocol/jbd_password.dart';
-import '../protocol/uart_debug_entry.dart';
 import '../services/bms_controller.dart';
+import '../services/theme_controller.dart';
+import '../services/widget_controller.dart';
+import '../widgets/soc_calibrate_sheet.dart';
 import '../widgets/uart_alert_banner.dart';
+import '../widgets/widget_settings_section.dart';
+
+enum ParametersPane { settings, service }
 
 class ParametersScreen extends StatefulWidget {
-  const ParametersScreen({super.key, required this.controller});
+  const ParametersScreen({
+    super.key,
+    required this.controller,
+    this.pane = ParametersPane.settings,
+    this.themeController,
+    this.widgetController,
+    this.embedded = false,
+  });
 
   final BmsController controller;
+  final ParametersPane pane;
+  final ThemeController? themeController;
+  final WidgetController? widgetController;
+  final bool embedded;
 
   @override
   State<ParametersScreen> createState() => _ParametersScreenState();
@@ -23,105 +39,126 @@ class _ParametersScreenState extends State<ParametersScreen> {
   BmsController get controller => widget.controller;
 
   @override
-  void initState() {
-    super.initState();
-    controller.passwordPrompt = _requestPasswordFromUi;
-  }
-
-  @override
-  void dispose() {
-    controller.passwordPrompt = null;
-    super.dispose();
-  }
-
-  Future<String?> _requestPasswordFromUi() async {
-    if (!mounted) return null;
-    final password = await showDialog<String>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => const _PasswordUnlockDialog(),
-    );
-    if (password == null) return null;
-    return password;
-  }
-
-  @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: controller,
+      animation: Listenable.merge([
+        controller,
+        if (widget.themeController != null) widget.themeController!,
+      ]),
       builder: (context, _) {
         final params = controller.draftParameters ?? controller.parameters;
+        final children = widget.pane == ParametersPane.service
+            ? _serviceChildren(context)
+            : _settingsChildren(context, params);
+        if (widget.embedded) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          );
+        }
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-          children: [
-            UartAlertBanner(controller: controller),
-            if (controller.uartDirectConnectRequired &&
-                !controller.uartBannerDismissed)
-              const SizedBox(height: 12),
-            if (controller.lastError != null &&
-                controller.lastError != JbdPassword.usbUartFallbackPrompt)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  controller.lastError!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-            _ConnectionActionsCard(
-              controller: controller,
-              canWrite: params != null,
-              onRead: () => _readParameters(context),
-              onWrite: () => _confirmWrite(context),
-            ),
-            const SizedBox(height: 16),
-            _ChemistryCard(
-              controller: controller,
-              onChanged: (chemistry) => _confirmChemistry(context, chemistry),
-            ),
-            const SizedBox(height: 16),
-            _UnlockFactoryCard(
-              controller: controller,
-              onUnlock: (password) => _unlockFactory(context, password),
-              onClearPassword: () => _clearPassword(context),
-            ),
-            const SizedBox(height: 16),
-            _CellCountCard(
-              controller: controller,
-              onChanged: (count) => _confirmCellCount(context, count),
-            ),
-            const SizedBox(height: 16),
-            if (controller.loadingParameters)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 24),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (params == null)
-              const Card(
-                child: ListTile(
-                  contentPadding: EdgeInsets.all(16),
-                  title: Text('Parameters unavailable'),
-                  subtitle: Text(
-                    'Tap UART Read to load settings from the BMS.',
-                  ),
-                ),
-              )
-            else
-              _EditableParameters(
-                parameters: params,
-                onChanged: controller.updateDraft,
-              ),
-            const SizedBox(height: 16),
-            _FactoryResetCard(
-              controller: controller,
-              onFinished: (ok) =>
-                  _afterWrite(context, ok, retry: controller.factoryReset),
-            ),
-            const SizedBox(height: 16),
-            _UartDebugLog(entries: controller.uartDebugLog),
-          ],
+          children: children,
         );
       },
     );
+  }
+
+  List<Widget> _settingsChildren(BuildContext context, BmsParameters? params) {
+    final theme = widget.themeController;
+    return [
+      if (theme != null) ...[
+        Card(
+          child: SwitchListTile(
+            key: const Key('dark_mode_switch'),
+            title: const Text('Dark Mode'),
+            subtitle: Text(
+              theme.isDarkMode
+                  ? 'Dark theme is on. Light Mode is off.'
+                  : 'Light theme is on. Dark Mode is off.',
+            ),
+            secondary: Icon(
+              theme.isDarkMode ? Icons.dark_mode : Icons.light_mode,
+            ),
+            value: theme.isDarkMode,
+            onChanged: theme.setDarkMode,
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
+      if (controller.lastError != null &&
+          controller.lastError != JbdPassword.usbUartFallbackPrompt)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Text(
+            controller.lastError!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+      _ChemistryCard(
+        controller: controller,
+        onChanged: (chemistry) => _confirmChemistry(context, chemistry),
+      ),
+      const SizedBox(height: 12),
+      _CellCountCard(
+        controller: controller,
+        onChanged: (count) => _confirmCellCount(context, count),
+      ),
+      const SizedBox(height: 12),
+      _CapacityCard(parameters: params),
+      const SizedBox(height: 12),
+      _SocCalibrationCard(controller: controller),
+      const SizedBox(height: 12),
+      _ConnectionActionsCard(
+        controller: controller,
+        canWrite: params != null,
+        onRead: () => _readParameters(context),
+        onWrite: () => _confirmWrite(context),
+      ),
+      const SizedBox(height: 12),
+      if (controller.loadingParameters)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 24),
+          child: Center(child: CircularProgressIndicator()),
+        )
+      else if (params == null)
+        const Card(
+          child: ListTile(
+            contentPadding: EdgeInsets.all(16),
+            title: Text('Parameters unavailable'),
+            subtitle: Text('Tap UART Read to load settings from the BMS.'),
+          ),
+        )
+      else
+        _EditableParameters(
+          parameters: params,
+          onChanged: controller.updateDraft,
+        ),
+      if (widget.widgetController != null) ...[
+        const SizedBox(height: 12),
+        WidgetSettingsSection(controller: widget.widgetController!),
+      ],
+    ];
+  }
+
+  List<Widget> _serviceChildren(BuildContext context) {
+    return [
+      UartAlertBanner(controller: controller),
+      if (controller.uartDirectConnectRequired &&
+          !controller.uartBannerDismissed)
+        const SizedBox(height: 12),
+      _UnlockFactoryCard(
+        controller: controller,
+        onUnlock: (password) => _unlockFactory(context, password),
+        onClearPassword: () => _clearPassword(context),
+      ),
+      const SizedBox(height: 12),
+      _FactoryResetCard(
+        controller: controller,
+        onFinished: (ok) =>
+            _afterWrite(context, ok, retry: controller.factoryReset),
+      ),
+    ];
   }
 
   Future<void> _confirmChemistry(
@@ -392,7 +429,7 @@ class _ChemistryCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Battery Chemistry',
+              'Battery & Chemistry Profile',
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 12),
@@ -466,6 +503,72 @@ class _CellCountCard extends StatelessWidget {
   }
 }
 
+class _CapacityCard extends StatelessWidget {
+  const _CapacityCard({required this.parameters});
+
+  final BmsParameters? parameters;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Nominal & Cycle Capacity',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              parameters == null
+                  ? 'Read parameters to show pack capacities.'
+                  : 'Nominal ${parameters!.designCapacityAh.toStringAsFixed(2)} Ah  •  '
+                        'Cycle ${parameters!.cycleCapacityAh.toStringAsFixed(2)} Ah',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SocCalibrationCard extends StatelessWidget {
+  const _SocCalibrationCard({required this.controller});
+
+  final BmsController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final info = controller.basicInfo;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'SOC Calibration',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              info == null
+                  ? 'Connect to a BMS to set or calibrate SOC.'
+                  : 'RSOC ${info.socPercent}%  •  '
+                        '${info.residualCapacityAh.toStringAsFixed(2)} Ah remaining  •  '
+                        '${info.packVoltageV.toStringAsFixed(2)} V',
+            ),
+            const SizedBox(height: 12),
+            SocCalibrateButton(controller: controller),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _EditableParameters extends StatelessWidget {
   const _EditableParameters({
     required this.parameters,
@@ -481,7 +584,13 @@ class _EditableParameters extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Text(
+              'Voltage & Current Protections',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 12),
             _NumberField(
               label: 'Design capacity (Ah)',
               value: parameters.designCapacityAh,
@@ -876,61 +985,6 @@ class _FactoryResetCard extends StatelessWidget {
                     ? '0x84: Rejected'
                     : (controller.lastError ?? 'Factory reset failed')),
         ),
-      ),
-    );
-  }
-}
-
-class _UartDebugLog extends StatelessWidget {
-  const _UartDebugLog({required this.entries});
-
-  final List<UartDebugEntry> entries;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: ExpansionTile(
-        tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-        childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-        title: const Text('UART Debug Log'),
-        subtitle: Text(
-          entries.isEmpty
-              ? 'Last TX/RX packets will appear here'
-              : '${entries.length} recent UART events',
-        ),
-        children: [
-          if (entries.isEmpty)
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: Text('No UART packets yet.'),
-            )
-          else
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final entry in entries)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(
-                        entry.line,
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 11,
-                          color: entry.errorStatus
-                              ? Theme.of(context).colorScheme.error
-                              : null,
-                          fontWeight: entry.errorStatus
-                              ? FontWeight.w700
-                              : FontWeight.w400,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-        ],
       ),
     );
   }

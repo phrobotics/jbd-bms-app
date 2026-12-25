@@ -5,7 +5,6 @@ import '../services/bms_controller.dart';
 import '../services/theme_controller.dart';
 import '../services/widget_controller.dart';
 import '../widgets/ble_reconnect_card.dart';
-import '../widgets/diagnostic_report_card.dart';
 import '../widgets/widget_settings_section.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -65,8 +64,6 @@ class SettingsScreen extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               WidgetSettingsSection(controller: widgetController),
-              const SizedBox(height: 12),
-              DiagnosticReportCard(store: controller.diagnostics),
             ],
           ),
         );

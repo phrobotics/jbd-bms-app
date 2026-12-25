@@ -36,6 +36,7 @@ object WidgetStore {
             "theme", "opacity", "accent", "show_voltage", "show_current",
             "show_power", "show_temp", "show_updated", "layout",
             "live_sync", "interval_s", "link_state",
+            "residual", "nominal", "eta", "discharging",
         )
         val result = mutableMapOf<String, String>()
         for (key in keys) {

@@ -36,6 +36,10 @@ class WidgetController extends ChangeNotifier {
         'updated_ms',
         'device',
         'link_state',
+        'residual',
+        'nominal',
+        'eta',
+        'discharging',
       ])
         key: prefs.getString('ph_widget_$key') ?? '',
     });

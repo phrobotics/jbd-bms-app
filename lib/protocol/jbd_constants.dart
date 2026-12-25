@@ -28,11 +28,19 @@ class JbdConstants {
   static const int cmdEnterFactory = 0x00;
   static const int cmdExitFactory = 0x01;
   static const int cmdUsePassword = 0x06;
+
+  /// Verified JBD V4 password-clear register. Payload is length-prefixed
+  /// ASCII `J1B2D4`. Confirm against the connected BMS firmware if a board
+  /// rejects this write.
   static const int cmdClearPassword = 0x09;
   static const int cmdControl = 0x0A;
   static const int cmdParameters = 0xFA;
   static const int cmdMos = 0xE1;
   static const int cmdReset = 0xE3;
+
+  /// Remaining capacity in 10 mAh units. Factory mode is required to write it.
+  /// Documented in the JBD register map used by Overkill Solar / jbdtool.
+  static const int cmdRemainingCapacity = 0xE0;
 
   /// First EEPROM configuration register. Parameter index N maps to 0x10 + N
   /// for the primary protection and capacity block.

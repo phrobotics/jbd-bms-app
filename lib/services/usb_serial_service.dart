@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:usb_serial/usb_serial.dart';
@@ -74,7 +73,8 @@ class JbdUsbSerialService implements JbdTransport {
   @override
   Stream<UartDebugEntry> get packets => _packetController.stream;
 
-  bool get isSupported => !kIsWeb && Platform.isAndroid;
+  bool get isSupported =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   @override
   bool get isConnected => _port != null;
@@ -369,9 +369,7 @@ class JbdUsbSerialService implements JbdTransport {
       _event('USB TX flushed ${bytes.length} bytes');
       return await completer.future.timeout(timeout);
     } on TimeoutException {
-      final hint = _rxByteCount == 0
-          ? ' ${JbdConstants.usbNoRxHint}'
-          : '';
+      final hint = _rxByteCount == 0 ? ' ${JbdConstants.usbNoRxHint}' : '';
       throw JbdTimeoutException(
         'No UART response for 0x${request.command.toRadixString(16)}. TX $txHex RX ${lastRxHex.isEmpty ? '--' : lastRxHex}.$hint',
       );
@@ -490,9 +488,8 @@ class JbdUsbSerialService implements JbdTransport {
   bool _isSerialAdapter(UsbDevice device) {
     final vid = device.vid ?? 0;
     if (_serialVendorIds.contains(vid)) return true;
-    final label =
-        '${device.productName ?? ''} ${device.manufacturerName ?? ''}'
-            .toUpperCase();
+    final label = '${device.productName ?? ''} ${device.manufacturerName ?? ''}'
+        .toUpperCase();
     const tokens = [
       'CH340',
       'CH341',

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/connection_mode.dart';
 import '../services/bms_controller.dart';
+import 'connection_status_pill.dart';
 
 class BleReconnectControls extends StatelessWidget {
   const BleReconnectControls({
@@ -15,15 +16,29 @@ class BleReconnectControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (controller.connectionMode == BmsLinkMode.usb &&
-        !controller.hasRememberedBle) {
-      return const SizedBox.shrink();
-    }
-
     final remembered = controller.rememberedDeviceName;
+    final connected = controller.isConnected;
+    final canOpen =
+        onOpenRealtime != null &&
+        (connected || controller.reconnecting || controller.basicInfo != null);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                connected || controller.hasRememberedBle
+                    ? 'Connected / Saved BMS'
+                    : 'BMS connection',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+            ConnectionStatusPill(status: controller.linkStatus),
+          ],
+        ),
+        const SizedBox(height: 8),
         SwitchListTile(
           key: const Key('auto_reconnect_switch'),
           contentPadding: EdgeInsets.zero,
@@ -34,7 +49,8 @@ class BleReconnectControls extends StatelessWidget {
                 : 'Turns on after the first successful Bluetooth pairing.',
           ),
           value: controller.autoReconnectEnabled,
-          onChanged: controller.hasRememberedBle || controller.autoReconnectEnabled
+          onChanged:
+              controller.hasRememberedBle || controller.autoReconnectEnabled
               ? (value) => controller.setAutoReconnect(value)
               : null,
         ),
@@ -44,32 +60,34 @@ class BleReconnectControls extends StatelessWidget {
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (!controller.isConnected &&
-                  controller.connectionMode == BmsLinkMode.ble)
-                FilledButton(
-                  onPressed: controller.connecting
-                      ? null
-                      : controller.connectRemembered,
-                  child: Text(
-                    controller.reconnectPaused ? 'Connect' : 'Reconnect now',
-                  ),
+        ],
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            if (!connected &&
+                controller.hasRememberedBle &&
+                controller.connectionMode == BmsLinkMode.ble)
+              FilledButton.tonal(
+                onPressed: controller.connecting
+                    ? null
+                    : controller.connectRemembered,
+                child: Text(
+                  controller.reconnectPaused ? 'Connect' : 'Reconnect now',
                 ),
-              if (controller.isConnected && onOpenRealtime != null)
-                FilledButton(
-                  onPressed: onOpenRealtime,
-                  child: const Text('Open Real-Time'),
-                ),
+              ),
+            if (canOpen)
+              FilledButton(
+                onPressed: onOpenRealtime,
+                child: const Text('Open Real-Time'),
+              ),
+            if (controller.hasRememberedBle)
               OutlinedButton(
                 onPressed: controller.forgetBms,
                 child: const Text('Forget BMS'),
               ),
-            ],
-          ),
-        ],
+          ],
+        ),
       ],
     );
   }

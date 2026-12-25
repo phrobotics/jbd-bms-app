@@ -15,6 +15,7 @@ import 'package:jbd_bms/models/diagnostic_report.dart';
 import 'package:jbd_bms/models/widget_snapshot.dart';
 import 'package:jbd_bms/protocol/jbd_parameters.dart';
 import 'package:jbd_bms/protocol/jbd_password.dart';
+import 'package:jbd_bms/protocol/jbd_soc.dart';
 import 'package:jbd_bms/protocol/uart_debug_entry.dart';
 import 'package:jbd_bms/models/connection_mode.dart';
 import 'package:jbd_bms/services/last_bms_store.dart';
@@ -65,6 +66,25 @@ void main() {
   test('EEPROM register writes use factory-mode UART frames', () {
     final frame = JbdParameterCodec.writeRegister(0x24, 4200).toBytes();
     expect(toHex(frame), 'DD 5A 24 02 10 68 FF 62 77');
+  });
+
+  test('SOC remaining-capacity write uses register 0xE0 in 10mAh units', () {
+    expect(
+      JbdSocCodec.remainingRawFromSoc(socPercent: 80, nominalAh: 100),
+      8000,
+    );
+    expect(JbdSocCodec.rawToMah(8000), 80000);
+    final frame = JbdSocCodec.writeRemainingCapacity(8000).toBytes();
+    expect(frame[0], 0xDD);
+    expect(frame[1], 0x5A);
+    expect(frame[2], 0xE0);
+    expect(frame[3], 0x02);
+    expect(frame.sublist(4, 6), [0x1F, 0x40]);
+    expect(frame.last, 0x77);
+    expect(
+      toHex(frame),
+      toHex(JbdParameterCodec.writeRegister(0xE0, 8000).toBytes()),
+    );
   });
 
   test('password unlock tries raw 0x06 bytes then ASCII fallback', () {
@@ -175,6 +195,25 @@ void main() {
 
       expect(snapshot.socPercent, info.socPercent);
       expect(snapshot.charging, info.isCharging);
+      expect(snapshot.toPrefs()['eta'], snapshot.etaLabel);
+      expect(
+        WidgetSnapshot.estimateEta(
+          currentA: 8.4,
+          residualAh: 76,
+          nominalAh: 100,
+          charging: true,
+        ),
+        '2h 51m',
+      );
+      expect(
+        WidgetSnapshot.estimateEta(
+          currentA: 0,
+          residualAh: 76,
+          nominalAh: 100,
+          charging: false,
+        ),
+        '--',
+      );
       expect(
         WidgetSnapshot.fromPrefs(snapshot.toPrefs()).voltageV,
         snapshot.voltageV,

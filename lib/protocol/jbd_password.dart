@@ -6,8 +6,16 @@ class JbdPassword {
   JbdPassword._();
 
   static const String defaultPassword = '000000';
+
+  /// Verified JBD V4 password-clear key written to register 0x09.
+  /// Frame: `DD 5A 09 07 06 4A 31 42 32 44 34 FE 83 77`.
   static const String clearPasswordKey = 'J1B2D4';
   static const String blankPassword = '';
+
+  static const String usbClearRequired =
+      'Switch to USB (OTG) on the home screen to clear BMS password.';
+  static const String usbClearUnsupported =
+      'This BMS firmware may not support UART password clearing.';
 
   /// Common factory passwords tried automatically before prompting the user.
   static const List<String> autoTryPasswords = [

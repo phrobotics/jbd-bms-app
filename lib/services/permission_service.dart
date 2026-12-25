@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -11,13 +9,13 @@ class PermissionService {
 
     final permissions = <Permission>[Permission.locationWhenInUse];
 
-    if (Platform.isAndroid) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
       permissions.addAll([
         Permission.bluetoothScan,
         Permission.bluetoothConnect,
         Permission.location,
       ]);
-    } else if (Platform.isIOS) {
+    } else if (defaultTargetPlatform == TargetPlatform.iOS) {
       permissions.add(Permission.bluetooth);
     }
 
@@ -41,7 +39,7 @@ class PermissionService {
   }
 
   Future<void> ensureNotificationPermission() async {
-    if (kIsWeb || !Platform.isAndroid) return;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     final status = await Permission.notification.status;
     if (status.isDenied) {
       await Permission.notification.request();
@@ -49,7 +47,7 @@ class PermissionService {
   }
 
   Future<void> requestIgnoreBatteryOptimizations() async {
-    if (kIsWeb || !Platform.isAndroid) return;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     final status = await Permission.ignoreBatteryOptimizations.status;
     if (!status.isGranted) {
       await Permission.ignoreBatteryOptimizations.request();

@@ -39,6 +39,7 @@ Implemented commands:
 | `0x03` | Basic info: pack voltage, current, capacity, SOC, MOS, temperatures |
 | `0x04` | Cell voltages in mV |
 | `0xE1` | MOS control (`00` release, `01` close charge, `02` close discharge, `03` close both) |
+| `0xE0` | Remaining capacity in 10 mAh units (factory mode write, used to set / calibrate SOC) |
 | `0x00` / `0x01` / `0xFA` | Factory mode and EEPROM / 0xFA parameter read-write |
 | Factory reset | UART V4 has no native restore-defaults opcode, so the Parameters tab writes the LFP or NMC default profile for the pack cell count, then re-reads settings |
 

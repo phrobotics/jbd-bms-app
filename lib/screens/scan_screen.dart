@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../app_identity.dart';
@@ -119,9 +120,12 @@ class _ScanScreenState extends State<ScanScreen> {
                           'UART V4  •  ${JbdConstants.uartBaudRate} bps 8N1',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
+                        const SizedBox(height: 14),
+                        ConnectionModeSwitcher(
+                          controller: controller,
+                          compact: true,
+                        ),
                         const SizedBox(height: 12),
-                        ConnectionModeSwitcher(controller: controller),
-                        const SizedBox(height: 8),
                         Text(
                           controller.statusMessage ??
                               (usbMode
@@ -129,11 +133,44 @@ class _ScanScreenState extends State<ScanScreen> {
                                   : 'Scan for a JBD / Xiaoxiang Bluetooth module, then connect.'),
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 14),
                         BleReconnectControls(
                           controller: controller,
                           onOpenRealtime: _openDashboard,
                         ),
+                        if (kIsWeb) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            'Web preview',
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Chrome cannot use Android BLE or USB-OTG. Load mock connected data to click through Monitor, Settings, and Service & Logs.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              FilledButton(
+                                key: const Key('web_preview_ble'),
+                                onPressed: () =>
+                                    _startWebPreview(context, BmsLinkMode.ble),
+                                child: const Text('Preview Connected BLE'),
+                              ),
+                              FilledButton.tonal(
+                                key: const Key('web_preview_usb'),
+                                onPressed: () =>
+                                    _startWebPreview(context, BmsLinkMode.usb),
+                                child: const Text(
+                                  'Preview Connected USB (OTG)',
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -192,6 +229,12 @@ class _ScanScreenState extends State<ScanScreen> {
         );
       },
     );
+  }
+
+  Future<void> _startWebPreview(BuildContext context, BmsLinkMode mode) async {
+    await controller.startWebPreview(mode);
+    if (!context.mounted) return;
+    await _openDashboardIfConnected(context);
   }
 
   Future<void> _connectBle(BuildContext context, JbdScanDevice device) async {

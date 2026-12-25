@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:home_widget/home_widget.dart';
@@ -12,7 +10,8 @@ class WidgetBridge {
   final MethodChannel _channel;
   Future<void> Function()? onRefreshRequested;
 
-  bool get isAndroidNative => !kIsWeb && Platform.isAndroid;
+  bool get isAndroidNative =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   void listen() {
     _channel.setMethodCallHandler((call) async {

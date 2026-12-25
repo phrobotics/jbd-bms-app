@@ -73,9 +73,21 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             val compactPref = WidgetStore.get(data, "layout", "detailed") == "compact"
             val compact = compactPref || minWidth < 180 || minHeight < 120
             val layout = if (compact) R.layout.widget_bms_compact else R.layout.widget_bms_detailed
-            val views = RemoteViews(context.packageName, layout)
-            bind(context, views, data, compact)
-            manager.updateAppWidget(widgetId, views)
+            try {
+                val views = RemoteViews(context.packageName, layout)
+                bind(context, views, data, compact)
+                manager.updateAppWidget(widgetId, views)
+            } catch (_: Exception) {
+                val fallback = RemoteViews(
+                    context.packageName,
+                    R.layout.widget_bms_compact,
+                )
+                fallback.setTextViewText(R.id.widget_title, "Ph")
+                fallback.setTextViewText(R.id.widget_soc, "--%")
+                fallback.setTextViewText(R.id.widget_status, "Disconnected")
+                fallback.setTextViewText(R.id.widget_eta, "--")
+                manager.updateAppWidget(widgetId, fallback)
+            }
         }
 
         private fun bind(
@@ -93,6 +105,7 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             val hasReading = updatedMs > 0L
             val soc = WidgetStore.get(data, "soc", "0").toIntOrNull()?.coerceIn(0, 100) ?: 0
             val charging = live && WidgetStore.flag(data, "charging", false)
+            val discharging = live && WidgetStore.flag(data, "discharging", false)
             val theme = WidgetStore.get(data, "theme", "dark")
             val opacity = WidgetStore.get(data, "opacity", "0.92").toFloatOrNull() ?: 0.92f
             val accent = parseColor(WidgetStore.get(data, "accent", "green"))
@@ -105,11 +118,15 @@ class BmsWidgetProvider : HomeWidgetProvider() {
                 else -> Color.parseColor("#EF4444")
             }
             val statusLabel = when {
-                live -> "Live"
                 reconnecting -> "Reconnecting"
-                else -> "Disconnected"
+                !live -> "Disconnected"
+                charging -> "Charging"
+                discharging -> "Discharging"
+                else -> "Idle"
             }
             val statusColor = when {
+                charging -> accent
+                discharging -> Color.parseColor("#F59E0B")
                 live -> Color.parseColor("#22C55E")
                 reconnecting -> Color.parseColor("#F59E0B")
                 else -> Color.parseColor("#9CA3AF")
@@ -131,11 +148,7 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             views.setTextColor(R.id.widget_title, muted)
             views.setTextColor(R.id.widget_soc, socColor)
             views.setTextColor(R.id.widget_status, statusColor)
-            views.setInt(R.id.widget_status_dot, "setBackgroundColor", statusColor)
-            views.setTextViewText(
-                R.id.widget_title,
-                WidgetStore.get(data, "device", "PH B Pack"),
-            )
+            views.setTextViewText(R.id.widget_title, "Ph")
             views.setTextViewText(R.id.widget_soc, if (hasReading) "$soc%" else "--%")
             views.setTextViewText(R.id.widget_status, statusLabel)
             views.setViewVisibility(
@@ -165,19 +178,21 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             } else {
                 "-- A"
             }
-            if (compact) {
-                views.setTextColor(R.id.widget_voltage, fg)
-                views.setTextColor(R.id.widget_current, fg)
-                views.setTextViewText(R.id.widget_voltage, voltageText)
-                views.setTextViewText(R.id.widget_current, currentText)
-            } else {
-                bindStat(
-                    views, R.id.widget_voltage, R.id.widget_voltage_label,
-                    WidgetStore.flag(data, "show_voltage"),
-                    "Voltage",
-                    voltageText,
-                    fg, muted,
-                )
+            val showVoltage = WidgetStore.flag(data, "show_voltage")
+            views.setViewVisibility(
+                R.id.widget_voltage_block,
+                if (showVoltage) View.VISIBLE else View.GONE,
+            )
+            views.setTextColor(R.id.widget_voltage_label, muted)
+            views.setTextColor(R.id.widget_voltage, fg)
+            views.setTextViewText(R.id.widget_voltage, voltageText)
+            views.setTextColor(R.id.widget_eta_label, muted)
+            views.setTextColor(R.id.widget_eta, fg)
+            views.setTextViewText(
+                R.id.widget_eta,
+                if (hasReading) etaLabel(data, charging) else "--",
+            )
+            if (!compact) {
                 bindStat(
                     views, R.id.widget_current, R.id.widget_current_label,
                     WidgetStore.flag(data, "show_current"),
@@ -255,6 +270,31 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             views.setTextViewText(valueId, value)
             views.setTextColor(labelId, muted)
             views.setTextColor(valueId, fg)
+        }
+
+        private fun etaLabel(data: Map<String, String>, charging: Boolean): String {
+            val stored = WidgetStore.get(data, "eta")
+            if (stored.isNotEmpty()) return stored
+            val current = WidgetStore.get(data, "current", "0").toDoubleOrNull() ?: 0.0
+            val residual = WidgetStore.get(data, "residual", "0").toDoubleOrNull() ?: 0.0
+            val nominal = WidgetStore.get(data, "nominal", "0").toDoubleOrNull() ?: 0.0
+            val rate = kotlin.math.abs(current)
+            if (rate < 0.05) return "--"
+            val remaining = if (charging) {
+                (nominal - residual).coerceIn(0.0, if (nominal > 0) nominal else 0.0)
+            } else {
+                residual.coerceAtLeast(0.0)
+            }
+            if (remaining <= 0.0) return if (charging) "Full" else "--"
+            val minutes = kotlin.math.round(remaining / rate * 60.0).toInt()
+            if (minutes < 1) return "<1m"
+            val hours = minutes / 60
+            val mins = minutes % 60
+            return when {
+                hours == 0 -> "${mins}m"
+                mins == 0 -> "${hours}h"
+                else -> "${hours}h ${mins}m"
+            }
         }
 
         private fun parseColor(accentId: String): Int {

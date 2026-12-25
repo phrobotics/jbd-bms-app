@@ -14,6 +14,17 @@ class UartDebugEntry {
 
   bool get isPacket => label == 'TX' || label == 'RX';
 
+  String? get statusByte {
+    if (label != 'RX') return null;
+    final parts = hex.split(' ').where((part) => part.isNotEmpty).toList();
+    if (parts.length < 3) return null;
+    return parts[2].toUpperCase();
+  }
+
+  bool get isAck => statusByte == '00';
+  bool get isErrorAck =>
+      errorStatus || (statusByte != null && statusByte != '00');
+
   String get line {
     final stamp = _stamp(timestamp);
     if (label == 'STEP') return '$stamp $hex';

@@ -17,7 +17,6 @@ class WidgetPreviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final live = snapshot.isLive && !snapshot.isStale();
-    final reconnecting = snapshot.isReconnecting;
     final demo = live
         ? snapshot
         : const WidgetSnapshot(
@@ -28,10 +27,12 @@ class WidgetPreviewCard extends StatelessWidget {
             powerW: 446.9,
             temperatureC: 26.4,
             charging: true,
-            statusLabel: 'Live',
+            statusLabel: 'Charging',
             updatedAtMs: 0,
             deviceName: 'PH B Pack',
             linkState: 'live',
+            residualAh: 76,
+            nominalAh: 100,
           );
     final display = live ? snapshot : demo;
     final dark = settings.theme != WidgetThemeStyle.light;
@@ -49,6 +50,19 @@ class WidgetPreviewCard extends StatelessWidget {
     final muted = fg.withValues(alpha: 0.72);
     final socColor = _socColor(display.socPercent);
     final compact = settings.layout == WidgetLayoutStyle.compact;
+    final badge = _badgeLabel(
+      live: display.isLive,
+      reconnecting: display.isReconnecting,
+      charging: display.charging,
+      discharging: display.isDischarging,
+    );
+    final badgeColor = display.charging
+        ? settings.accent.color
+        : display.isDischarging || display.isReconnecting
+        ? const Color(0xFFF59E0B)
+        : display.isLive
+        ? const Color(0xFF22C55E)
+        : const Color(0xFF9CA3AF);
 
     return Container(
       width: double.infinity,
@@ -72,11 +86,11 @@ class WidgetPreviewCard extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  display.deviceName ?? 'PH B Pack',
+                  'Ph',
                   style: TextStyle(
                     color: muted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
                     letterSpacing: 0.3,
                   ),
                 ),
@@ -86,7 +100,7 @@ class WidgetPreviewCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Text(
                 '${display.socPercent}%',
@@ -98,57 +112,25 @@ class WidgetPreviewCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-              if (display.charging)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: settings.accent.color.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.bolt, size: 16, color: settings.accent.color),
-                      const SizedBox(width: 2),
-                      Text(
-                        'Charging',
-                        style: TextStyle(
-                          color: settings.accent.color,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                Row(
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      margin: const EdgeInsets.only(right: 6),
-                      decoration: BoxDecoration(
-                        color: reconnecting
-                            ? const Color(0xFFF59E0B)
-                            : live
-                            ? const Color(0xFF22C55E)
-                            : const Color(0xFF9CA3AF),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    Text(
-                      reconnecting
-                          ? 'Reconnecting'
-                          : live
-                          ? 'Live'
-                          : 'Disconnected',
-                      style: TextStyle(color: muted, fontWeight: FontWeight.w600),
-                    ),
-                  ],
+              if (display.charging) ...[
+                Icon(Icons.bolt, size: 16, color: settings.accent.color),
+                const SizedBox(width: 4),
+              ],
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(999),
                 ),
+                child: Text(
+                  badge,
+                  style: TextStyle(
+                    color: badgeColor,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -161,48 +143,52 @@ class WidgetPreviewCard extends StatelessWidget {
               backgroundColor: fg.withValues(alpha: 0.12),
             ),
           ),
-          if (!compact) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 12,
-              runSpacing: 6,
-              children: [
-                if (settings.showVoltage)
-                  _Stat(
-                    label: 'Voltage',
-                    value: '${display.voltageV.toStringAsFixed(2)} V',
-                    color: fg,
-                    muted: muted,
-                  ),
-                if (settings.showCurrent)
-                  _Stat(
-                    label: 'Current',
-                    value: '${display.currentA.toStringAsFixed(2)} A',
-                    color: fg,
-                    muted: muted,
-                  ),
-                if (settings.showPower)
-                  _Stat(
-                    label: 'Power',
-                    value: '${display.powerW.toStringAsFixed(1)} W',
-                    color: fg,
-                    muted: muted,
-                  ),
-                if (settings.showTemperature)
-                  _Stat(
-                    label: 'Temp',
-                    value: () {
-                      final temp = display.temperatureC;
-                      return temp == null
-                          ? '--'
-                          : '${temp.toStringAsFixed(1)} °C';
-                    }(),
-                    color: fg,
-                    muted: muted,
-                  ),
-              ],
-            ),
-          ],
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 16,
+            runSpacing: 6,
+            children: [
+              if (settings.showVoltage)
+                _Stat(
+                  label: 'Voltage',
+                  value: '${display.voltageV.toStringAsFixed(2)} V',
+                  color: fg,
+                  muted: muted,
+                ),
+              _Stat(
+                label: 'ETA',
+                value: display.etaLabel,
+                color: fg,
+                muted: muted,
+              ),
+              if (!compact && settings.showCurrent)
+                _Stat(
+                  label: 'Current',
+                  value: '${display.currentA.toStringAsFixed(2)} A',
+                  color: fg,
+                  muted: muted,
+                ),
+              if (!compact && settings.showPower)
+                _Stat(
+                  label: 'Power',
+                  value: '${display.powerW.toStringAsFixed(1)} W',
+                  color: fg,
+                  muted: muted,
+                ),
+              if (!compact && settings.showTemperature)
+                _Stat(
+                  label: 'Temp',
+                  value: () {
+                    final temp = display.temperatureC;
+                    return temp == null
+                        ? '--'
+                        : '${temp.toStringAsFixed(1)} °C';
+                  }(),
+                  color: fg,
+                  muted: muted,
+                ),
+            ],
+          ),
           if (settings.showUpdated) ...[
             const SizedBox(height: 8),
             Text(
@@ -215,6 +201,19 @@ class WidgetPreviewCard extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  static String _badgeLabel({
+    required bool live,
+    required bool reconnecting,
+    required bool charging,
+    required bool discharging,
+  }) {
+    if (reconnecting) return 'Reconnecting';
+    if (!live) return 'Disconnected';
+    if (charging) return 'Charging';
+    if (discharging) return 'Discharging';
+    return 'Idle';
   }
 
   static Color _socColor(int soc) {

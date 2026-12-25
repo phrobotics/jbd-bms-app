@@ -20,17 +20,13 @@ class RealtimeScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
-        _HeaderCard(controller: controller, info: info),
-        const SizedBox(height: 10),
-        _ChargeBar(info: info),
-        const SizedBox(height: 10),
-        _MetricsGrid(info: info, cells: cells),
-        const SizedBox(height: 10),
-        _AlertsBox(alerts: alerts),
-        const SizedBox(height: 10),
-        _TemperatureRow(info: info),
-        const SizedBox(height: 10),
-        _CellGrid(cells: cells, cellCount: controller.cellCount),
+        _HeroSummaryCard(controller: controller, info: info),
+        const SizedBox(height: 12),
+        _MosControlsCard(controller: controller, info: info),
+        const SizedBox(height: 12),
+        _CellVoltagesCard(cells: cells, cellCount: controller.cellCount),
+        const SizedBox(height: 12),
+        _TempsAndAlertsCard(info: info, alerts: alerts),
       ],
     );
   }
@@ -40,54 +36,42 @@ class RealtimeScreen extends StatelessWidget {
     CellVoltages? cells,
     BmsParameters? params,
   ) {
-    final alerts = <String>[];
+    final alerts = <String>[...info.protection.activeLabels];
     if (info.socPercent <= 15) alerts.add('Low battery');
-    if (info.protection.cellOverVoltage || info.protection.packOverVoltage) {
-      alerts.add('Over-voltage');
-    }
-    if (info.protection.cellUnderVoltage || info.protection.packUnderVoltage) {
-      alerts.add('Under-voltage');
-    }
-    if (info.protection.chargeOverCurrent ||
-        info.protection.dischargeOverCurrent) {
-      alerts.add('Over-current');
-    }
-    if (info.protection.shortCircuit) alerts.add('Short circuit');
-
-    final temps = _namedTemps(info);
+    final temps = info.temperaturesC;
     final high = params?.dischargeOverTempC ?? 70;
     final low = params?.dischargeUnderTempC ?? -20;
-    temps.forEach((name, value) {
-      if (value == null) return;
-      if (value >= high) alerts.add('High temperature $name');
-      if (value <= low) alerts.add('Low temperature $name');
-    });
-    if (info.protection.chargeOverTemp || info.protection.dischargeOverTemp) {
-      if (!alerts.any((item) => item.startsWith('High temperature'))) {
-        alerts.add('High temperature');
-      }
+    for (var i = 0; i < temps.length; i++) {
+      if (temps[i] >= high) alerts.add('High temperature T${i + 1}');
+      if (temps[i] <= low) alerts.add('Low temperature T${i + 1}');
     }
-    if (info.protection.chargeUnderTemp || info.protection.dischargeUnderTemp) {
-      if (!alerts.any((item) => item.startsWith('Low temperature'))) {
-        alerts.add('Low temperature');
-      }
-    }
-    return alerts;
+    return alerts.toSet().toList();
   }
 }
 
-class _HeaderCard extends StatelessWidget {
-  const _HeaderCard({required this.controller, required this.info});
+class _HeroSummaryCard extends StatelessWidget {
+  const _HeroSummaryCard({required this.controller, required this.info});
 
   final BmsController controller;
   final BasicInfo info;
 
   @override
   Widget build(BuildContext context) {
-    final balancing = info.balanceBits != 0;
+    final state = info.isCharging
+        ? 'Charging'
+        : info.isDischarging
+        ? 'Discharging'
+        : 'Idle';
+    final badgeColor = info.isCharging
+        ? const Color(0xFF1F8A4C)
+        : info.isDischarging
+        ? const Color(0xFFB45309)
+        : Theme.of(context).colorScheme.outline;
+    final power = info.packVoltageV * info.currentA;
+
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
         child: Column(
           children: [
             Row(
@@ -100,48 +84,57 @@ class _HeaderCard extends StatelessWidget {
                         controller.deviceName ?? 'PH B Pack',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      Text(controller.macAddress ?? '--'),
-                      Text('Model ${controller.modelId}'),
+                      Text(
+                        '${controller.cellCount}S  •  ${controller.selectedChemistry.shortLabel}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     ],
                   ),
                 ),
-                SizedBox(
-                  width: 92,
-                  height: 92,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      CircularProgressIndicator(
-                        value: info.socPercent / 100,
-                        strokeWidth: 8,
-                      ),
-                      Center(
-                        child: Text(
-                          '${info.socPercent}%',
-                          style: Theme.of(context).textTheme.headlineSmall,
-                        ),
-                      ),
-                    ],
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: badgeColor.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    state,
+                    style: TextStyle(
+                      color: badgeColor,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+            Text(
+              '${info.socPercent}%',
+              style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                height: 1,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(_eta(info), style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: 16),
+            Row(
               children: [
-                _Chip(
-                  label: 'BattType',
-                  value: controller.selectedChemistry.shortLabel,
+                _HeroMetric(
+                  label: 'Pack Voltage',
+                  value: '${info.packVoltageV.toStringAsFixed(2)} V',
                 ),
-                _Chip(label: 'Cells', value: '${controller.cellCount}S'),
-                _Chip(
-                  label: 'BattSwitch',
-                  value: info.dischargeMosOn ? 'ON' : 'OFF',
+                _HeroMetric(
+                  label: 'Current',
+                  value: '${info.currentA.toStringAsFixed(2)} A',
                 ),
-                const _Chip(label: 'HeatState', value: 'OFF'),
-                _Chip(label: 'BalState', value: balancing ? 'ON' : 'OFF'),
+                _HeroMetric(
+                  label: 'Power',
+                  value: '${power.toStringAsFixed(1)} W',
+                ),
               ],
             ),
           ],
@@ -149,52 +142,19 @@ class _HeaderCard extends StatelessWidget {
       ),
     );
   }
-}
 
-class _ChargeBar extends StatelessWidget {
-  const _ChargeBar({required this.info});
-
-  final BasicInfo info;
-
-  @override
-  Widget build(BuildContext context) {
-    final state = info.isCharging
-        ? 'Charging'
-        : info.isDischarging
-        ? 'Discharging'
-        : 'Idle';
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(state, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 4),
-            Text(_estimate(info)),
-            const SizedBox(height: 8),
-            Text(
-              'ChgMos ${info.chargeMosOn ? 'ON' : 'OFF'}   '
-              'DisMos ${info.dischargeMosOn ? 'ON' : 'OFF'}',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  String _estimate(BasicInfo info) {
+  String _eta(BasicInfo info) {
     if (info.isCharging && info.currentA > 0.05) {
       final remain = (info.nominalCapacityAh - info.residualCapacityAh).clamp(
         0,
         info.nominalCapacityAh,
       );
-      return 'Charge time ${_formatHours(remain / info.currentA)}';
+      return 'ETA ${_formatHours(remain / info.currentA)} to full';
     }
     if (info.isDischarging && info.currentA < -0.05) {
-      return 'Discharge time ${_formatHours(info.residualCapacityAh / info.currentA.abs())}';
+      return 'ETA ${_formatHours(info.residualCapacityAh / info.currentA.abs())} remaining';
     }
-    return 'Estimated time --';
+    return 'ETA --';
   }
 
   String _formatHours(double hours) {
@@ -207,143 +167,115 @@ class _ChargeBar extends StatelessWidget {
   }
 }
 
-class _MetricsGrid extends StatelessWidget {
-  const _MetricsGrid({required this.info, required this.cells});
+class _HeroMetric extends StatelessWidget {
+  const _HeroMetric({required this.label, required this.value});
 
-  final BasicInfo info;
-  final CellVoltages? cells;
+  final String label;
+  final String value;
 
   @override
   Widget build(BuildContext context) {
-    final high = cells == null ? 0.0 : cells!.maxMv / 1000.0;
-    final low = cells == null ? 0.0 : cells!.minMv / 1000.0;
-    final ave = cells?.averageV ?? 0.0;
-    final diff = cells == null ? 0.0 : cells!.deltaMv / 1000.0;
-    final items = [
-      ('Total Volt', '${info.packVoltageV.toStringAsFixed(2)} V'),
-      ('Current', '${info.currentA.toStringAsFixed(2)} A'),
-      ('Power', '${(info.packVoltageV * info.currentA).toStringAsFixed(1)} W'),
-      ('Cycles', '${info.cycles}'),
-      ('High Volt', '${high.toStringAsFixed(3)} V'),
-      ('Low Volt', '${low.toStringAsFixed(3)} V'),
-      ('Ave Volt', '${ave.toStringAsFixed(3)} V'),
-      ('Diff Volt', '${diff.toStringAsFixed(3)} V'),
-    ];
-
-    return GridView.count(
-      crossAxisCount: 4,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      childAspectRatio: 0.92,
-      crossAxisSpacing: 6,
-      mainAxisSpacing: 6,
-      children: [
-        for (final item in items)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    item.$1,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    item.$2,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                ],
-              ),
-            ),
+    return Expanded(
+      child: Column(
+        children: [
+          Text(label, style: Theme.of(context).textTheme.labelSmall),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
           ),
-      ],
+        ],
+      ),
     );
   }
 }
 
-class _AlertsBox extends StatelessWidget {
-  const _AlertsBox({required this.alerts});
+class _MosControlsCard extends StatelessWidget {
+  const _MosControlsCard({required this.controller, required this.info});
 
-  final List<String> alerts;
+  final BmsController controller;
+  final BasicInfo info;
 
   @override
   Widget build(BuildContext context) {
-    final normal = alerts.isEmpty;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Card(
-      color: normal
-          ? (dark ? const Color(0xFF14301F) : const Color(0xFFD9F5E3))
-          : (dark ? const Color(0xFF3A1515) : const Color(0xFFF8D6D6)),
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Alerts / Security',
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              normal ? 'Normal' : alerts.join('  •  '),
-              style: TextStyle(
-                color: normal
-                    ? (dark ? const Color(0xFF5DDB8A) : const Color(0xFF1B7A3A))
-                    : (dark
-                          ? const Color(0xFFFF6B6B)
-                          : const Color(0xFFB42318)),
-                fontWeight: FontWeight.w600,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
+              child: Text(
+                'Quick Controls',
+                style: Theme.of(context).textTheme.titleSmall,
               ),
+            ),
+            SwitchListTile(
+              title: const Text('Charge MOSFET'),
+              subtitle: Text(info.chargeMosOn ? 'On' : 'Off'),
+              value: info.chargeMosOn,
+              onChanged: controller.savingToBms
+                  ? null
+                  : (value) => _confirmMos(
+                      context,
+                      chargeOn: value,
+                      dischargeOn: info.dischargeMosOn,
+                    ),
+            ),
+            SwitchListTile(
+              title: const Text('Discharge MOSFET'),
+              subtitle: Text(info.dischargeMosOn ? 'On' : 'Off'),
+              value: info.dischargeMosOn,
+              onChanged: controller.savingToBms
+                  ? null
+                  : (value) => _confirmMos(
+                      context,
+                      chargeOn: info.chargeMosOn,
+                      dischargeOn: value,
+                    ),
             ),
           ],
         ),
       ),
     );
   }
-}
 
-class _TemperatureRow extends StatelessWidget {
-  const _TemperatureRow({required this.info});
-
-  final BasicInfo info;
-
-  @override
-  Widget build(BuildContext context) {
-    final temps = _namedTemps(info);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(
-          children: [
-            for (final entry in temps.entries)
-              Expanded(
-                child: Column(
-                  children: [
-                    Text(
-                      entry.key,
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
-                    Text(
-                      entry.value == null
-                          ? '--'
-                          : '${entry.value!.toStringAsFixed(1)} °C',
-                    ),
-                  ],
-                ),
-              ),
-          ],
+  Future<void> _confirmMos(
+    BuildContext context, {
+    required bool chargeOn,
+    required bool dischargeOn,
+  }) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Change MOSFET state?'),
+        content: Text(
+          'Charge MOS ${chargeOn ? 'ON' : 'OFF'}  •  '
+          'Discharge MOS ${dischargeOn ? 'ON' : 'OFF'}',
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Apply'),
+          ),
+        ],
       ),
     );
+    if (confirmed == true) {
+      await controller.setMos(chargeOn: chargeOn, dischargeOn: dischargeOn);
+    }
   }
 }
 
-class _CellGrid extends StatelessWidget {
-  const _CellGrid({required this.cells, required this.cellCount});
+class _CellVoltagesCard extends StatelessWidget {
+  const _CellVoltagesCard({required this.cells, required this.cellCount});
 
   final CellVoltages? cells;
   final int cellCount;
@@ -360,63 +292,69 @@ class _CellGrid extends StatelessWidget {
     final visible = values.take(count).toList();
     final maxMv = visible.isEmpty ? 0 : visible.reduce((a, b) => a > b ? a : b);
     final minMv = visible.isEmpty ? 0 : visible.reduce((a, b) => a < b ? a : b);
+    final delta = visible.isEmpty ? 0 : maxMv - minMv;
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Cells', style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 8),
+            Text(
+              'Cell Voltages',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                _SummaryChip(label: 'Max Cell', value: '$maxMv mV'),
+                _SummaryChip(label: 'Min Cell', value: '$minMv mV'),
+                _SummaryChip(label: 'Cell Delta', value: '$delta mV'),
+              ],
+            ),
+            const SizedBox(height: 10),
             GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: count,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 4,
-                childAspectRatio: 0.78,
-                crossAxisSpacing: 6,
-                mainAxisSpacing: 6,
+                crossAxisCount: 3,
+                childAspectRatio: 1.55,
+                crossAxisSpacing: 8,
+                mainAxisSpacing: 8,
               ),
               itemBuilder: (context, index) {
                 final mv = index < visible.length ? visible[index] : 0;
                 final isHigh = visible.isNotEmpty && mv == maxMv;
                 final isLow =
                     visible.isNotEmpty && mv == minMv && maxMv != minMv;
-                final fill = ((mv - 2500) / 1700).clamp(0.0, 1.0);
                 final color = isHigh
-                    ? const Color(0xFFFFB020)
+                    ? const Color(0xFFB45309)
                     : isLow
-                    ? const Color(0xFFFF6B6B)
+                    ? const Color(0xFFB42318)
                     : Theme.of(context).colorScheme.primary;
                 return Container(
-                  padding: const EdgeInsets.all(6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 8,
+                  ),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: color.withValues(alpha: 0.7)),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: color.withValues(alpha: 0.45)),
                   ),
                   child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text('${index + 1}'),
-                      Expanded(
-                        child: Align(
-                          alignment: Alignment.bottomCenter,
-                          child: FractionallySizedBox(
-                            heightFactor: fill == 0 ? 0.04 : fill,
-                            widthFactor: 0.28,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: color,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                            ),
-                          ),
-                        ),
+                      Text(
+                        'Cell ${index + 1}',
+                        style: Theme.of(context).textTheme.labelSmall,
                       ),
                       Text(
-                        mv == 0 ? '--' : (mv / 1000).toStringAsFixed(3),
-                        style: Theme.of(context).textTheme.labelSmall,
+                        mv == 0 ? '--' : '${(mv / 1000).toStringAsFixed(3)} V',
+                        style: TextStyle(
+                          color: color,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ],
                   ),
@@ -430,32 +368,89 @@ class _CellGrid extends StatelessWidget {
   }
 }
 
-class _Chip extends StatelessWidget {
-  const _Chip({required this.label, required this.value});
+class _SummaryChip extends StatelessWidget {
+  const _SummaryChip({required this.label, required this.value});
 
   final String label;
   final String value;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(
-        color: Theme.of(context).brightness == Brightness.dark
-            ? const Color(0xFF1A2228)
-            : Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(8),
+    return Expanded(
+      child: Column(
+        children: [
+          Text(label, style: Theme.of(context).textTheme.labelSmall),
+          Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
+        ],
       ),
-      child: Text('$label  $value'),
     );
   }
 }
 
-Map<String, double?> _namedTemps(BasicInfo info) {
-  final temps = info.temperaturesC;
-  return {
-    'MOS': temps.isNotEmpty ? temps[0] : null,
-    'T1': temps.length > 1 ? temps[1] : (temps.isNotEmpty ? temps[0] : null),
-    'T2': temps.length > 2 ? temps[2] : (temps.length > 1 ? temps[1] : null),
-  };
+class _TempsAndAlertsCard extends StatelessWidget {
+  const _TempsAndAlertsCard({required this.info, required this.alerts});
+
+  final BasicInfo info;
+  final List<String> alerts;
+
+  @override
+  Widget build(BuildContext context) {
+    final normal = alerts.isEmpty;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Temperatures & Alerts',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < info.temperaturesC.length; i++)
+                  Chip(
+                    label: Text(
+                      'T${i + 1}  ${info.temperaturesC[i].toStringAsFixed(1)} °C',
+                    ),
+                  ),
+                if (info.temperaturesC.isEmpty)
+                  const Chip(label: Text('No sensors')),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: normal
+                    ? (dark ? const Color(0xFF14301F) : const Color(0xFFD9F5E3))
+                    : (dark
+                          ? const Color(0xFF3A1515)
+                          : const Color(0xFFF8D6D6)),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                normal ? 'Normal' : alerts.join('  •  '),
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: normal
+                      ? (dark
+                            ? const Color(0xFF5DDB8A)
+                            : const Color(0xFF1B7A3A))
+                      : (dark
+                            ? const Color(0xFFFF6B6B)
+                            : const Color(0xFFB42318)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

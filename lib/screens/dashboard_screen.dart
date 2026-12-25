@@ -2,17 +2,16 @@ import 'package:flutter/material.dart';
 
 import '../app_identity.dart';
 import '../models/connection_mode.dart';
+import '../protocol/jbd_password.dart';
 import '../services/bms_controller.dart';
 import '../services/theme_controller.dart';
 import '../services/widget_controller.dart';
 import '../widgets/ble_reconnect_card.dart';
 import '../widgets/connection_status_pill.dart';
-import '../widgets/diagnostic_report_card.dart';
 import '../widgets/uart_alert_banner.dart';
-import 'information_screen.dart';
 import 'parameters_screen.dart';
 import 'realtime_screen.dart';
-import 'settings_screen.dart';
+import 'service_logs_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
@@ -36,14 +35,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    widget.controller.passwordPrompt = _requestPasswordFromUi;
     widget.controller.addListener(_onController);
     WidgetsBinding.instance.addPostFrameCallback((_) => _onController());
   }
 
   @override
   void dispose() {
+    widget.controller.passwordPrompt = null;
     widget.controller.removeListener(_onController);
     super.dispose();
+  }
+
+  Future<String?> _requestPasswordFromUi() async {
+    if (!mounted) return null;
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const _DashboardPasswordDialog(),
+    );
   }
 
   void _onController() {
@@ -59,45 +69,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: widget.controller,
+      animation: Listenable.merge([widget.controller, widget.themeController]),
       builder: (context, _) {
-        final info = widget.controller.basicInfo;
         return Scaffold(
           appBar: AppBar(
             title: const Text(AppIdentity.name),
             actions: [
-              IconButton(
-                tooltip: 'Panic / Write Report',
-                onPressed: () {
-                  showModalBottomSheet<void>(
-                    context: context,
-                    isScrollControlled: true,
-                    showDragHandle: true,
-                    builder: (_) => Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
-                      child: DiagnosticReportCard(
-                        store: widget.controller.diagnostics,
-                      ),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.analytics_outlined),
-              ),
-              IconButton(
-                tooltip: 'Settings',
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => SettingsScreen(
-                        themeController: widget.themeController,
-                        controller: widget.controller,
-                        widgetController: widget.widgetController,
-                      ),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.settings),
-              ),
               IconButton(
                 tooltip: 'Refresh',
                 onPressed: () async {
@@ -147,26 +124,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 child: UartAlertBanner(controller: widget.controller),
               ),
               Expanded(
-                child: info == null
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(
-                            widget.controller.lastError ??
-                                widget.controller.statusMessage ??
-                                'Waiting for BMS data...',
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      )
-                    : IndexedStack(
-                        index: _index,
-                        children: [
-                          RealtimeScreen(controller: widget.controller),
-                          ParametersScreen(controller: widget.controller),
-                          InformationScreen(controller: widget.controller),
-                        ],
-                      ),
+                child: IndexedStack(
+                  index: _index,
+                  children: [
+                    widget.controller.basicInfo == null
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(
+                                widget.controller.lastError ??
+                                    widget.controller.statusMessage ??
+                                    'Waiting for BMS data...',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          )
+                        : RealtimeScreen(controller: widget.controller),
+                    ParametersScreen(
+                      controller: widget.controller,
+                      pane: ParametersPane.settings,
+                      themeController: widget.themeController,
+                      widgetController: widget.widgetController,
+                    ),
+                    ServiceLogsScreen(
+                      controller: widget.controller,
+                      themeController: widget.themeController,
+                      widgetController: widget.widgetController,
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -175,24 +161,74 @@ class _DashboardScreenState extends State<DashboardScreen> {
             onDestinationSelected: (value) => setState(() => _index = value),
             destinations: const [
               NavigationDestination(
-                icon: Icon(Icons.speed_outlined),
-                selectedIcon: Icon(Icons.speed),
-                label: 'Real-Time',
+                icon: Icon(Icons.monitor_heart_outlined),
+                selectedIcon: Icon(Icons.monitor_heart),
+                label: 'Monitor',
               ),
               NavigationDestination(
                 icon: Icon(Icons.tune_outlined),
                 selectedIcon: Icon(Icons.tune),
-                label: 'Parameters',
+                label: 'Settings',
               ),
               NavigationDestination(
-                icon: Icon(Icons.info_outline),
-                selectedIcon: Icon(Icons.info),
-                label: 'Information',
+                icon: Icon(Icons.build_outlined),
+                selectedIcon: Icon(Icons.build),
+                label: 'Service & Logs',
               ),
             ],
           ),
         );
       },
+    );
+  }
+}
+
+class _DashboardPasswordDialog extends StatefulWidget {
+  const _DashboardPasswordDialog();
+
+  @override
+  State<_DashboardPasswordDialog> createState() =>
+      _DashboardPasswordDialogState();
+}
+
+class _DashboardPasswordDialogState extends State<_DashboardPasswordDialog> {
+  late final TextEditingController _password;
+
+  @override
+  void initState() {
+    super.initState();
+    _password = TextEditingController(text: JbdPassword.defaultPassword);
+  }
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('BMS password'),
+      content: TextField(
+        controller: _password,
+        maxLength: 6,
+        obscureText: true,
+        decoration: const InputDecoration(
+          labelText: 'BMS password',
+          hintText: '000000',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _password.text.trim()),
+          child: const Text('Unlock'),
+        ),
+      ],
     );
   }
 }

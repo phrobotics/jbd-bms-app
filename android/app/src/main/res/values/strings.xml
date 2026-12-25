@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PH B Pack</string>
-    <string name="widget_description">Live JBD BMS SOC, pack voltage, current, and connection status.</string>
+    <string name="widget_description">Live PH B Pack SOC, charge state, voltage, and charging ETA.</string>
 </resources>

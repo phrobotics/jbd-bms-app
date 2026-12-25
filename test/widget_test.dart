@@ -8,6 +8,7 @@ import 'package:jbd_bms/models/protection_status.dart';
 import 'package:jbd_bms/screens/dashboard_screen.dart';
 import 'package:jbd_bms/screens/parameters_screen.dart';
 import 'package:jbd_bms/screens/realtime_screen.dart';
+import 'package:jbd_bms/screens/service_logs_screen.dart';
 import 'package:jbd_bms/services/bms_controller.dart';
 import 'package:jbd_bms/services/theme_controller.dart';
 import 'package:jbd_bms/services/widget_controller.dart' as widget_sync;
@@ -28,6 +29,9 @@ void main() {
     expect(find.textContaining('9600 bps'), findsOneWidget);
     expect(find.text('Scan'), findsOneWidget);
     expect(find.text('Auto-Reconnect'), findsOneWidget);
+    expect(find.text('Bluetooth (BLE)'), findsOneWidget);
+    expect(find.text('USB (OTG)'), findsOneWidget);
+    expect(find.text('Clear BMS Password'), findsNothing);
   });
 
   testWidgets('settings dark mode switch is saved for the next launch', (
@@ -64,7 +68,7 @@ void main() {
     expect(restored.isDarkMode, isFalse);
   });
 
-  testWidgets('bottom tabs show realtime, parameters, and information', (
+  testWidgets('bottom tabs show monitor, settings, and service logs', (
     WidgetTester tester,
   ) async {
     final controller = BmsController()
@@ -88,11 +92,14 @@ void main() {
       ),
     );
 
-    expect(find.text('Real-Time'), findsOneWidget);
-    expect(find.text('Parameters'), findsOneWidget);
-    expect(find.text('Information'), findsOneWidget);
+    expect(find.text('Monitor'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Service & Logs'), findsOneWidget);
     expect(find.text('80%'), findsOneWidget);
-    expect(find.text('Total Volt'), findsOneWidget);
+    expect(find.text('Pack Voltage'), findsOneWidget);
+    expect(find.text('Charge MOSFET'), findsOneWidget);
+    expect(find.text('Discharge MOSFET'), findsOneWidget);
+
     await tester.scrollUntilVisible(
       find.text('Normal'),
       200,
@@ -104,16 +111,69 @@ void main() {
           .first,
     );
     expect(find.text('Normal'), findsOneWidget);
+    expect(find.text('Cell Delta'), findsOneWidget);
 
-    await tester.tap(find.text('Parameters'));
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
 
-    expect(find.text('UART Read'), findsOneWidget);
-    expect(find.text('UART Write'), findsOneWidget);
-    expect(find.text('Password & Factory Mode'), findsOneWidget);
-    expect(find.text('Battery Chemistry'), findsOneWidget);
+    expect(find.text('Battery & Chemistry Profile'), findsOneWidget);
     expect(find.text('LFP (3.65V)'), findsOneWidget);
     expect(find.text('NMC (4.20V)'), findsOneWidget);
+
+    final settingsScrollable = find
+        .descendant(
+          of: find.byType(ParametersScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('SOC Calibration'),
+      200,
+      scrollable: settingsScrollable,
+    );
+    expect(find.text('SOC Calibration'), findsOneWidget);
+    expect(find.text('Set / Calibrate SOC'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('soc_set_calibrate_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Current RSOC'), findsOneWidget);
+    expect(find.text('Remaining capacity'), findsOneWidget);
+    expect(find.text('Nominal / rated capacity'), findsOneWidget);
+    expect(find.text('Sync 100% Full'), findsOneWidget);
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Cell Count (4S–24S)'),
+      200,
+      scrollable: settingsScrollable,
+    );
+    expect(find.text('Cell Count (4S–24S)'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('UART Read'),
+      200,
+      scrollable: settingsScrollable,
+    );
+    expect(find.text('UART Read'), findsOneWidget);
+    expect(find.text('UART Write'), findsOneWidget);
+    expect(find.text('Voltage & Current Protections'), findsOneWidget);
+
+    await tester.tap(find.text('Service & Logs'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('BMS Password'), findsOneWidget);
+    expect(find.text('Clear BMS Password'), findsOneWidget);
+    expect(
+      find.text(
+        'Switch to USB (OTG) on the home screen to clear BMS password.',
+      ),
+      findsOneWidget,
+    );
+    final clearButton = tester.widget<OutlinedButton>(
+      find.byKey(const Key('clear_bms_password_button')),
+    );
+    expect(clearButton.onPressed, isNull);
+    expect(find.text('Password & Factory Mode'), findsOneWidget);
 
     controller.uartDirectConnectRequired = true;
     controller.uartBannerDismissed = false;
@@ -125,24 +185,17 @@ void main() {
     controller.notifyListeners();
     await tester.pumpAndSettle();
 
-    final parametersScrollable = find
+    final serviceScrollable = find
         .descendant(
-          of: find.byType(ParametersScreen),
+          of: find.byType(ServiceLogsScreen),
           matching: find.byType(Scrollable),
         )
         .first;
-    await tester.scrollUntilVisible(
-      find.text('Cell Count (4S–24S)'),
-      200,
-      scrollable: parametersScrollable,
-    );
-    expect(find.text('Cell Count (4S–24S)'), findsOneWidget);
-
     final resetButton = find.text('Factory Reset (Restore Defaults)');
     await tester.scrollUntilVisible(
       resetButton,
       300,
-      scrollable: parametersScrollable,
+      scrollable: serviceScrollable,
     );
     await tester.ensureVisible(resetButton);
     await tester.pumpAndSettle();
@@ -164,22 +217,20 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 
-    final debugLog = find.text('UART Debug Log');
     await tester.scrollUntilVisible(
-      debugLog,
+      find.text('TX/RX Hex Log'),
       300,
-      scrollable: parametersScrollable,
+      scrollable: serviceScrollable,
     );
-    expect(debugLog, findsOneWidget);
+    expect(find.text('TX/RX Hex Log'), findsOneWidget);
+    expect(find.text('Copy Logs'), findsOneWidget);
+    expect(find.text('Clear'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Panic / Write Report'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Panic / Write Report'), findsOneWidget);
-    await tester.tapAt(const Offset(8, 8));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Information'));
-    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('AA:BB:CC:DD:EE:FF'),
+      300,
+      scrollable: serviceScrollable,
+    );
     expect(find.text('AA:BB:CC:DD:EE:FF'), findsOneWidget);
     expect(find.text('SP16S'), findsWidgets);
   });

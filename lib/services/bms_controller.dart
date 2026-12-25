@@ -18,12 +18,14 @@ import '../protocol/jbd_exception.dart';
 import '../protocol/jbd_frame.dart';
 import '../protocol/jbd_parameters.dart';
 import '../protocol/jbd_password.dart';
+import '../protocol/jbd_soc.dart';
 import '../protocol/uart_debug_entry.dart';
 import 'bluetooth_service.dart';
 import 'jbd_transport.dart';
 import 'last_bms_store.dart';
 import 'permission_service.dart';
 import 'usb_serial_service.dart';
+import 'web_preview_data.dart';
 import 'widget_controller.dart';
 
 class BmsController extends ChangeNotifier {
@@ -49,6 +51,11 @@ class BmsController extends ChangeNotifier {
   final List<String> logs = [];
   final List<UartDebugEntry> uartDebugLog = [];
 
+  void clearUartDebugLog() {
+    uartDebugLog.clear();
+    notifyListeners();
+  }
+
   BasicInfo? basicInfo;
   CellVoltages? cellVoltages;
   BmsParameters? parameters;
@@ -67,6 +74,8 @@ class BmsController extends ChangeNotifier {
   bool loadingParameters = false;
   bool writingParameters = false;
   bool unlockingFactory = false;
+  bool clearingPassword = false;
+  bool calibratingSoc = false;
   bool factoryUnlockRequired = false;
   bool factoryModeUnlocked = false;
   bool uartDirectConnectRequired = false;
@@ -99,16 +108,33 @@ class BmsController extends ChangeNotifier {
   int _reconnectAttempt = 0;
   bool _reconnectInFlight = false;
   bool _handlingLinkLoss = false;
+  bool _webPreviewConnected = false;
   static const _reconnectBackoffSeconds = [2, 4, 8, 16, 30];
 
   JbdTransport get transport =>
       connectionMode == BmsLinkMode.usb ? usb : bluetooth;
 
-  bool get isConnected => transport.isConnected;
-  bool get savingToBms => writingParameters || resetting || unlockingFactory;
-  bool get usbSupported => usb.isSupported;
+  bool get isWebPreview => kIsWeb;
+  bool get isConnected => kIsWeb ? _webPreviewConnected : transport.isConnected;
+  bool get savingToBms =>
+      writingParameters ||
+      resetting ||
+      unlockingFactory ||
+      calibratingSoc ||
+      clearingPassword;
+
+  bool get usbPasswordClearReady =>
+      connectionMode == BmsLinkMode.usb &&
+      (kIsWeb ? _webPreviewConnected : usb.isConnected);
+  bool get usbSupported => kIsWeb || usb.isSupported;
 
   BmsLinkStatus get linkStatus {
+    if (kIsWeb) {
+      if (!_webPreviewConnected) return BmsLinkStatus.disconnected;
+      return connectionMode == BmsLinkMode.usb
+          ? BmsLinkStatus.connectedUsb
+          : BmsLinkStatus.connectedBle;
+    }
     if (usb.permissionNeeded && connectionMode == BmsLinkMode.usb) {
       return BmsLinkStatus.permissionNeeded;
     }
@@ -141,6 +167,13 @@ class BmsController extends ChangeNotifier {
       : 'JBD UART V4';
 
   Future<void> initialize() async {
+    if (kIsWeb) {
+      await refreshUsbDevices();
+      statusMessage =
+          'Web preview. Use Preview Connected BLE or Preview Connected USB (OTG).';
+      notifyListeners();
+      return;
+    }
     _bleLogSub ??= bluetooth.logs.listen(_appendLog);
     _usbLogSub ??= usb.logs.listen(_appendLog);
     _blePacketSub ??= bluetooth.packets.listen(_appendPacket);
@@ -252,7 +285,45 @@ class BmsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> startWebPreview(BmsLinkMode mode) async {
+    if (!kIsWeb) return;
+    connectionMode = mode;
+    _webPreviewConnected = true;
+    connecting = false;
+    scanning = false;
+    lastError = null;
+    reconnecting = false;
+    deviceName = mode == BmsLinkMode.usb
+        ? WebPreviewData.usbName
+        : WebPreviewData.bleName;
+    macAddress = mode == BmsLinkMode.usb ? 'USB-OTG' : WebPreviewData.bleId;
+    rememberedDeviceId = macAddress;
+    rememberedDeviceName = deviceName;
+    rememberedMode = mode;
+    autoReconnectEnabled = mode == BmsLinkMode.ble;
+    hardwareVersion = 'SP16S-PREVIEW';
+    basicInfo = WebPreviewData.basicInfo();
+    cellVoltages = WebPreviewData.cells();
+    parameters = WebPreviewData.parameters();
+    draftParameters = parameters;
+    selectedChemistry = parameters!.inferredChemistry;
+    uartDebugLog
+      ..clear()
+      ..addAll(WebPreviewData.uartLog());
+    statusMessage = mode == BmsLinkMode.usb
+        ? 'Connected via USB'
+        : 'Connected to ${WebPreviewData.bleName}';
+    notifyListeners();
+  }
+
   Future<bool> startScan() async {
+    if (kIsWeb) {
+      scanning = false;
+      statusMessage =
+          'Web preview cannot scan Bluetooth. Tap Preview Connected BLE.';
+      notifyListeners();
+      return true;
+    }
     lastError = null;
     final permission = await permissions.ensureBluetoothPermissions();
     if (!permission.granted) {
@@ -289,12 +360,31 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<void> stopScan() async {
+    if (kIsWeb) {
+      scanning = false;
+      notifyListeners();
+      return;
+    }
     await bluetooth.stopScan();
     scanning = false;
     notifyListeners();
   }
 
   Future<void> setConnectionMode(BmsLinkMode mode) async {
+    if (kIsWeb) {
+      if (_webPreviewConnected) {
+        await startWebPreview(mode);
+      } else {
+        connectionMode = mode;
+        lastError = null;
+        statusMessage = mode == BmsLinkMode.usb
+            ? 'Web preview USB-OTG mode. Tap Preview Connected USB (OTG).'
+            : 'Web preview Bluetooth mode. Tap Preview Connected BLE.';
+        notifyListeners();
+        await refreshUsbDevices();
+      }
+      return;
+    }
     if (connectionMode == mode) return;
     _cancelReconnect();
     reconnecting = false;
@@ -313,11 +403,20 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<void> refreshUsbDevices() async {
+    if (kIsWeb) {
+      usbDevices = [WebPreviewData.usbDevice()];
+      notifyListeners();
+      return;
+    }
     usbDevices = await usb.listDevices();
     notifyListeners();
   }
 
   Future<void> connect(JbdScanDevice scanDevice) async {
+    if (kIsWeb) {
+      await startWebPreview(BmsLinkMode.ble);
+      return;
+    }
     reconnectPaused = false;
     _cancelReconnect();
     connecting = true;
@@ -392,6 +491,10 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<bool> connectUsb({int? deviceId}) async {
+    if (kIsWeb) {
+      await startWebPreview(BmsLinkMode.usb);
+      return true;
+    }
     connecting = true;
     lastError = null;
     connectionMode = BmsLinkMode.usb;
@@ -502,6 +605,7 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<void> tryReconnectNow() async {
+    if (kIsWeb) return;
     if (_reconnectInFlight || connecting || bluetooth.isConnected) return;
     if (!reconnecting || reconnectPaused || !autoReconnectEnabled) return;
     if (connectionMode != BmsLinkMode.ble || !hasRememberedBle) return;
@@ -537,10 +641,7 @@ class BmsController extends ChangeNotifier {
       lastError = null;
       statusMessage = 'Out of range — Reconnecting...';
       await bluetooth.disconnect();
-      await widgets?.publishReconnecting(
-        info: basicInfo,
-        deviceName: name,
-      );
+      await widgets?.publishReconnecting(info: basicInfo, deviceName: name);
       _scheduleReconnect();
     } finally {
       connecting = false;
@@ -565,6 +666,19 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
+    if (kIsWeb) {
+      _webPreviewConnected = false;
+      basicInfo = null;
+      cellVoltages = null;
+      parameters = null;
+      draftParameters = null;
+      hardwareVersion = null;
+      deviceName = null;
+      macAddress = null;
+      statusMessage = 'Web preview disconnected';
+      notifyListeners();
+      return;
+    }
     _pollPauseCount = 0;
     _pollTimer?.cancel();
     _pollTimer = null;
@@ -611,6 +725,13 @@ class BmsController extends ChangeNotifier {
 
   Future<void> _refreshBody() async {
     if (!isConnected) return;
+    if (kIsWeb) {
+      basicInfo ??= WebPreviewData.basicInfo();
+      cellVoltages ??= WebPreviewData.cells();
+      lastError = null;
+      notifyListeners();
+      return;
+    }
     try {
       final infoResponse = await transport.send(
         JbdRequest.read(JbdConstants.cmdBasicInfo),
@@ -648,6 +769,14 @@ class BmsController extends ChangeNotifier {
 
   Future<void> readParameters() async {
     if (!isConnected) return;
+    if (kIsWeb) {
+      parameters = WebPreviewData.parameters();
+      draftParameters = parameters;
+      selectedChemistry = parameters!.inferredChemistry;
+      lastError = null;
+      notifyListeners();
+      return;
+    }
     loadingParameters = true;
     notifyListeners();
     try {
@@ -667,6 +796,11 @@ class BmsController extends ChangeNotifier {
 
   Future<void> readHardwareVersion() async {
     if (!isConnected) return;
+    if (kIsWeb) {
+      hardwareVersion = 'SP16S-PREVIEW';
+      notifyListeners();
+      return;
+    }
     try {
       final response = await transport.send(
         JbdRequest.read(JbdConstants.cmdHardwareVersion),
@@ -751,6 +885,154 @@ class BmsController extends ChangeNotifier {
     );
   }
 
+  /// Write remaining capacity for [targetSoc] (0–100), then re-read 0x03.
+  Future<bool> setSocPercent(int targetSoc) {
+    return _calibrateSoc(targetSoc.clamp(0, 100), syncFull: false);
+  }
+
+  /// Set remaining capacity to nominal so RSOC reports 100%.
+  Future<bool> calibrateSocToFull() {
+    return _calibrateSoc(100, syncFull: true);
+  }
+
+  Future<bool> _calibrateSoc(int targetSoc, {required bool syncFull}) async {
+    if (!isConnected) {
+      lastError = 'Connect to a BMS before setting SOC';
+      notifyListeners();
+      return false;
+    }
+    final info = basicInfo;
+    if (info == null) {
+      lastError = 'Read basic info before setting SOC';
+      notifyListeners();
+      return false;
+    }
+    final nominalAh = info.nominalCapacityAh > 0
+        ? info.nominalCapacityAh
+        : (parameters?.designCapacityAh ?? 0);
+    if (nominalAh <= 0) {
+      lastError =
+          'Nominal capacity is unknown. Read basic info or parameters first.';
+      notifyListeners();
+      return false;
+    }
+
+    if (kIsWeb) {
+      basicInfo = WebPreviewData.basicInfo(
+        socPercent: targetSoc,
+        chargeMosOn: info.chargeMosOn,
+        dischargeMosOn: info.dischargeMosOn,
+      );
+      successMessage =
+          'Web preview SOC set to $targetSoc%. Android builds write register 0xE0.';
+      statusMessage = successMessage;
+      notifyListeners();
+      return true;
+    }
+
+    final remainingRaw = JbdSocCodec.remainingRawFromSoc(
+      socPercent: targetSoc,
+      nominalAh: nominalAh,
+    );
+    final request = JbdSocCodec.writeRemainingCapacity(remainingRaw);
+
+    calibratingSoc = true;
+    lastError = null;
+    successMessage = null;
+    statusMessage = syncFull
+        ? 'Calibrating SOC to 100%...'
+        : 'Setting SOC to $targetSoc%...';
+    notifyListeners();
+
+    var succeeded = false;
+    try {
+      await _beginExclusiveUart();
+      transport.logStep(
+        'SOC SET target=$targetSoc% remaining=${JbdSocCodec.rawToMah(remainingRaw)} mAh '
+        '($remainingRaw x 10mAh) nominal=${nominalAh.toStringAsFixed(2)} Ah '
+        'TX ${request.hex}',
+      );
+      await _enterFactoryMode(password: sessionPassword);
+      transport.logStep(
+        'SOC SET write remaining capacity register 0xE0 TX ${request.hex}',
+      );
+      final response = await _sendWrite(request);
+      transport.logStep(
+        'SOC SET 0xE0 RX ${transport.lastRxHex.isEmpty ? response.hex : transport.lastRxHex} '
+        'status=0x${_statusByte(response).toRadixString(16).padLeft(2, '0')}',
+      );
+      if (_statusByte(response) != JbdConstants.statusOk) {
+        _recordResponseFailure(
+          stage: DiagnosticStage.writeReg,
+          response: response,
+          message:
+              'Remaining-capacity write 0xE0 rejected. ${JbdSocCodec.unsupportedWriteMessage} '
+              'RX ${transport.lastRxHex}',
+        );
+        throw Exception(JbdSocCodec.unsupportedWriteMessage);
+      }
+
+      if (factoryModeUnlocked) {
+        transport.logStep(
+          'SOC SET exit factory mode: write 0x01 payload 28 28',
+        );
+        await _exitFactoryMode(save: true);
+      }
+
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      transport.logStep('SOC SET re-read basic info 0x03');
+      final infoResponse = await transport.send(
+        JbdRequest.read(JbdConstants.cmdBasicInfo),
+      );
+      basicInfo = BasicInfo.fromResponse(infoResponse);
+      transport.logStep(
+        'SOC SET 0x03 RX ${transport.lastRxHex.isEmpty ? infoResponse.hex : transport.lastRxHex} '
+        'RSOC=${basicInfo!.socPercent}% remaining=${basicInfo!.residualCapacityAh.toStringAsFixed(2)} Ah',
+      );
+      try {
+        final cellResponse = await transport.send(
+          JbdRequest.read(JbdConstants.cmdCellVoltages),
+        );
+        cellVoltages = CellVoltages.fromResponse(cellResponse);
+      } catch (_) {}
+      await widgets?.publishFromBms(
+        basicInfo,
+        connected: isConnected,
+        deviceName: deviceName,
+      );
+      succeeded = true;
+      successMessage = syncFull
+          ? 'SOC calibrated. BMS reports ${basicInfo!.socPercent}% / '
+                '${basicInfo!.residualCapacityAh.toStringAsFixed(2)} Ah.'
+          : 'SOC updated. BMS reports ${basicInfo!.socPercent}% / '
+                '${basicInfo!.residualCapacityAh.toStringAsFixed(2)} Ah.';
+      statusMessage = successMessage;
+    } catch (error) {
+      lastError = error.toString().contains(JbdSocCodec.unsupportedWriteMessage)
+          ? JbdSocCodec.unsupportedWriteMessage
+          : error.toString();
+      if (lastError != JbdSocCodec.unsupportedWriteMessage &&
+          (error is JbdStatusException ||
+              lastError!.contains('0x80') ||
+              lastError!.contains('0x81') ||
+              lastError!.contains('0x84'))) {
+        lastError = JbdSocCodec.unsupportedWriteMessage;
+      }
+      statusMessage = 'SOC set / calibrate failed';
+      transport.logStep('SOC SET failed: $lastError');
+      if (factoryModeUnlocked) {
+        try {
+          await _exitFactoryMode(save: false);
+        } catch (_) {}
+      }
+    } finally {
+      calibratingSoc = false;
+      _endExclusiveUart();
+      notifyListeners();
+    }
+    return succeeded;
+  }
+
   Future<bool> writeDraftParameters() async {
     final draft = draftParameters;
     if (draft == null) {
@@ -794,6 +1076,14 @@ class BmsController extends ChangeNotifier {
     final previousParameters = parameters;
     final previousDraft = draftParameters;
     final previousChemistry = selectedChemistry;
+
+    if (kIsWeb) {
+      successMessage = success;
+      statusMessage = success;
+      lastError = null;
+      notifyListeners();
+      return true;
+    }
 
     writingParameters = true;
     if (factoryReset) {
@@ -884,6 +1174,18 @@ class BmsController extends ChangeNotifier {
     );
     statusMessage = action.label;
     notifyListeners();
+    if (kIsWeb) {
+      final info = basicInfo;
+      if (info != null) {
+        basicInfo = WebPreviewData.basicInfo(
+          socPercent: info.socPercent,
+          chargeMosOn: chargeOn,
+          dischargeMosOn: dischargeOn,
+        );
+      }
+      notifyListeners();
+      return;
+    }
     try {
       final response = await transport.send(MosControl.request(action));
       final result = MosControl.fromResponse(response, action);
@@ -947,6 +1249,12 @@ class BmsController extends ChangeNotifier {
   }
 
   Future<ParameterResetResult> clearProtectionAndHistory() async {
+    if (kIsWeb) {
+      successMessage = 'Web preview: protection and history clear skipped.';
+      statusMessage = successMessage;
+      notifyListeners();
+      return _finishReset(const [], true);
+    }
     resetting = true;
     notifyListeners();
     final steps = <ParameterReset>[];
@@ -984,6 +1292,17 @@ class BmsController extends ChangeNotifier {
       lastError = 'Connect to a BMS before unlocking factory mode';
       notifyListeners();
       return false;
+    }
+
+    if (kIsWeb) {
+      factoryModeUnlocked = true;
+      factoryUnlockRequired = false;
+      successMessage = clearPasswordAfter
+          ? 'Web preview: factory mode unlocked and password cleared.'
+          : 'Web preview: factory mode unlocked.';
+      statusMessage = successMessage;
+      notifyListeners();
+      return true;
     }
 
     unlockingFactory = true;
@@ -1041,6 +1360,118 @@ class BmsController extends ChangeNotifier {
       password: sessionPassword,
       clearPasswordAfter: true,
     );
+  }
+
+  /// Clear the BMS password over the live USB-OTG UART link.
+  ///
+  /// Uses the verified 0x09 / J1B2D4 write. If that ACK is rejected, the
+  /// existing factory enter (`0x56 0x78`) / exit (`0x28 0x28`) sequence is
+  /// tried once and the same clear command is sent again.
+  Future<bool> clearBmsPasswordOverUsb() async {
+    if (!usbPasswordClearReady) {
+      lastError = JbdPassword.usbClearRequired;
+      notifyListeners();
+      return false;
+    }
+
+    if (kIsWeb) {
+      uartDebugLog.add(
+        UartDebugEntry(
+          label: 'TX',
+          hex: JbdPassword.clearPasswordRequest().hex,
+        ),
+      );
+      uartDebugLog.add(
+        UartDebugEntry(label: 'RX', hex: 'DD 09 00 00 FF F7 77'),
+      );
+      successMessage = 'Web preview: BMS password clear ACK received.';
+      statusMessage = successMessage;
+      notifyListeners();
+      return true;
+    }
+
+    clearingPassword = true;
+    lastError = null;
+    successMessage = null;
+    statusMessage = 'Clearing BMS password over USB-UART...';
+    notifyListeners();
+
+    var succeeded = false;
+    try {
+      await _beginExclusiveUart();
+      final cleared = await _sendUsbPasswordClear();
+      if (!cleared) {
+        transport.logStep(
+          'CLEAR_PASSWORD direct 0x09 rejected; retry after factory enter 56 78',
+        );
+        await _enterFactoryMode(password: sessionPassword);
+        final retry = await _sendUsbPasswordClear();
+        if (factoryModeUnlocked) {
+          transport.logStep(
+            'CLEAR_PASSWORD exit factory mode: write 0x01 payload 28 28',
+          );
+          await _exitFactoryMode(save: true);
+        }
+        if (!retry) {
+          throw Exception(JbdPassword.usbClearUnsupported);
+        }
+      }
+      sessionPassword = null;
+      factoryUnlockRequired = false;
+      succeeded = true;
+      successMessage = 'BMS password cleared over USB-UART.';
+      statusMessage = successMessage;
+    } catch (error) {
+      final tx = transport.lastTxHex.isEmpty ? '--' : transport.lastTxHex;
+      final rx = transport.lastRxHex.isEmpty ? '--' : transport.lastRxHex;
+      lastError = '${JbdPassword.usbClearUnsupported} TX $tx RX $rx';
+      statusMessage = 'Clear BMS password failed';
+      transport.logStep('CLEAR_PASSWORD failed: $error TX $tx RX $rx');
+      if (factoryModeUnlocked) {
+        try {
+          await _exitFactoryMode(save: false);
+        } catch (_) {}
+      }
+    } finally {
+      clearingPassword = false;
+      _endExclusiveUart();
+      notifyListeners();
+    }
+    return succeeded;
+  }
+
+  Future<bool> _sendUsbPasswordClear() async {
+    final request = JbdPassword.clearPasswordRequest();
+    await _prepareFactoryMode();
+    transport.logStep(
+      'CLEAR_PASSWORD write 0x${JbdConstants.cmdClearPassword.toRadixString(16).padLeft(2, '0')} '
+      'payload ${JbdPassword.clearPasswordKey} TX ${request.hex}',
+    );
+    try {
+      final response = await _sendWrite(request);
+      final rx = transport.lastRxHex.isEmpty
+          ? response.hex
+          : transport.lastRxHex;
+      transport.logStep(
+        'CLEAR_PASSWORD RX $rx status=0x${_statusByte(response).toRadixString(16).padLeft(2, '0')}',
+      );
+      if (_statusByte(response) == JbdConstants.statusOk) {
+        return true;
+      }
+      _recordResponseFailure(
+        stage: DiagnosticStage.unlockPassword,
+        response: response,
+        message:
+            'Clear password rejected with status 0x${_statusByte(response).toRadixString(16).padLeft(2, '0')}. RX $rx',
+      );
+      return false;
+    } catch (error) {
+      _recordFailure(stage: DiagnosticStage.unlockPassword, error: error);
+      transport.logStep(
+        'CLEAR_PASSWORD TX ${transport.lastTxHex} RX ${transport.lastRxHex} failed: $error',
+      );
+      rethrow;
+    }
   }
 
   Future<void> _writeFactoryProfile(FactoryDefaultProfile profile) async {
@@ -1532,6 +1963,8 @@ class BmsController extends ChangeNotifier {
           !resetting &&
           !loadingParameters &&
           !writingParameters &&
+          !calibratingSoc &&
+          !clearingPassword &&
           isConnected) {
         refresh();
       }
@@ -1615,8 +2048,10 @@ class BmsController extends ChangeNotifier {
     _blePacketSub?.cancel();
     _usbPacketSub?.cancel();
     diagnostics.dispose();
-    bluetooth.dispose();
-    usb.dispose();
+    if (!kIsWeb) {
+      bluetooth.dispose();
+      usb.dispose();
+    }
     super.dispose();
   }
 }

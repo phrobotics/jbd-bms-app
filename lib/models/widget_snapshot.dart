@@ -14,6 +14,8 @@ class WidgetSnapshot {
     required this.updatedAtMs,
     this.deviceName,
     this.linkState = 'disconnected',
+    this.residualAh = 0,
+    this.nominalAh = 0,
   });
 
   final bool connected;
@@ -27,9 +29,40 @@ class WidgetSnapshot {
   final int updatedAtMs;
   final String? deviceName;
   final String linkState;
+  final double residualAh;
+  final double nominalAh;
 
   bool get isLive => linkState == 'live';
   bool get isReconnecting => linkState == 'reconnecting';
+  bool get isDischarging => currentA < -0.05;
+
+  String get etaLabel => estimateEta(
+    currentA: currentA,
+    residualAh: residualAh,
+    nominalAh: nominalAh,
+    charging: charging,
+  );
+
+  static String estimateEta({
+    required double currentA,
+    required double residualAh,
+    required double nominalAh,
+    required bool charging,
+  }) {
+    final rate = currentA.abs();
+    if (rate < 0.05) return '--';
+    final remainingAh = charging
+        ? (nominalAh - residualAh).clamp(0, nominalAh)
+        : residualAh.clamp(0, nominalAh <= 0 ? residualAh : nominalAh);
+    if (remainingAh <= 0) return charging ? 'Full' : '--';
+    final minutes = (remainingAh / rate * 60).round();
+    if (minutes < 1) return '<1m';
+    final hours = minutes ~/ 60;
+    final mins = minutes % 60;
+    if (hours == 0) return '${mins}m';
+    if (mins == 0) return '${hours}h';
+    return '${hours}h ${mins}m';
+  }
 
   static const disconnected = WidgetSnapshot(
     connected: false,
@@ -60,10 +93,18 @@ class WidgetSnapshot {
           ? null
           : info.temperaturesC.first,
       charging: connected && info.isCharging,
-      statusLabel: connected ? 'Live' : 'Disconnected',
+      statusLabel: connected
+          ? (info.isCharging
+                ? 'Charging'
+                : info.isDischarging
+                ? 'Discharging'
+                : 'Idle')
+          : 'Disconnected',
       updatedAtMs: (updatedAt ?? DateTime.now()).millisecondsSinceEpoch,
       deviceName: deviceName,
       linkState: connected ? 'live' : 'disconnected',
+      residualAh: info.residualCapacityAh,
+      nominalAh: info.nominalCapacityAh,
     );
   }
 
@@ -84,10 +125,12 @@ class WidgetSnapshot {
             : info.temperaturesC.first,
         charging: false,
         statusLabel: 'Reconnecting',
-        updatedAtMs: previous?.updatedAtMs ??
-            DateTime.now().millisecondsSinceEpoch,
+        updatedAtMs:
+            previous?.updatedAtMs ?? DateTime.now().millisecondsSinceEpoch,
         deviceName: deviceName,
         linkState: 'reconnecting',
+        residualAh: info.residualCapacityAh,
+        nominalAh: info.nominalCapacityAh,
       );
     }
     final last = previous ?? disconnected;
@@ -103,6 +146,8 @@ class WidgetSnapshot {
       updatedAtMs: last.updatedAtMs,
       deviceName: deviceName ?? last.deviceName,
       linkState: 'reconnecting',
+      residualAh: last.residualAh,
+      nominalAh: last.nominalAh,
     );
   }
 
@@ -126,6 +171,10 @@ class WidgetSnapshot {
       'updated_ms': '$updatedAtMs',
       'device': deviceName ?? '',
       'link_state': linkState,
+      'residual': residualAh.toStringAsFixed(2),
+      'nominal': nominalAh.toStringAsFixed(2),
+      'eta': etaLabel,
+      'discharging': isDischarging ? 'true' : 'false',
     };
   }
 
@@ -145,6 +194,8 @@ class WidgetSnapshot {
       linkState: (prefs['link_state'] ?? '').isEmpty
           ? (prefs['connected'] == 'true' ? 'live' : 'disconnected')
           : prefs['link_state']!,
+      residualAh: double.tryParse(prefs['residual'] ?? '') ?? 0,
+      nominalAh: double.tryParse(prefs['nominal'] ?? '') ?? 0,
     );
   }
 }
