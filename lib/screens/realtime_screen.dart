@@ -1,9 +1,13 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../models/basic_info.dart';
 import '../models/bms_parameters.dart';
 import '../models/cell_voltages.dart';
 import '../services/bms_controller.dart';
+import '../theme/ph_colors.dart';
+import '../theme/ph_theme.dart';
 
 class RealtimeScreen extends StatelessWidget {
   const RealtimeScreen({super.key, required this.controller});
@@ -24,7 +28,11 @@ class RealtimeScreen extends StatelessWidget {
         const SizedBox(height: 12),
         _MosControlsCard(controller: controller, info: info),
         const SizedBox(height: 12),
-        _CellVoltagesCard(cells: cells, cellCount: controller.cellCount),
+        _CellVoltagesCard(
+          cells: cells,
+          cellCount: controller.cellCount,
+          info: info,
+        ),
         const SizedBox(height: 12),
         _TempsAndAlertsCard(info: info, alerts: alerts),
       ],
@@ -63,11 +71,16 @@ class _HeroSummaryCard extends StatelessWidget {
         ? 'Discharging'
         : 'Idle';
     final badgeColor = info.isCharging
-        ? const Color(0xFF1F8A4C)
+        ? PhColors.emerald
         : info.isDischarging
-        ? const Color(0xFFB45309)
-        : Theme.of(context).colorScheme.outline;
+        ? PhColors.amber
+        : PhColors.muted;
     final power = info.packVoltageV * info.currentA;
+    final gaugeColor = info.socPercent <= 15
+        ? PhColors.coral
+        : info.isCharging
+        ? PhColors.emerald
+        : PhColors.cyan;
 
     return Card(
       child: Padding(
@@ -99,6 +112,9 @@ class _HeroSummaryCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: badgeColor.withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: badgeColor.withValues(alpha: 0.35),
+                    ),
                   ),
                   child: Text(
                     state,
@@ -110,16 +126,40 @@ class _HeroSummaryCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            Text(
-              '${info.socPercent}%',
-              style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                fontWeight: FontWeight.w800,
-                height: 1,
+            const SizedBox(height: 8),
+            SizedBox(
+              width: 188,
+              height: 188,
+              child: CustomPaint(
+                painter: _SocGaugePainter(
+                  progress: (info.socPercent.clamp(0, 100)) / 100,
+                  color: gaugeColor,
+                  track: Theme.of(context).colorScheme.outline,
+                ),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${info.socPercent}%',
+                        style: phTabular(
+                          Theme.of(context).textTheme.displaySmall,
+                        ).copyWith(fontWeight: FontWeight.w800, height: 1),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'SOC',
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
-            const SizedBox(height: 4),
-            Text(_eta(info), style: Theme.of(context).textTheme.bodyMedium),
+            Text(
+              _eta(info),
+              style: phTabular(Theme.of(context).textTheme.bodyMedium),
+            ),
             const SizedBox(height: 16),
             Row(
               children: [
@@ -167,6 +207,59 @@ class _HeroSummaryCard extends StatelessWidget {
   }
 }
 
+class _SocGaugePainter extends CustomPainter {
+  const _SocGaugePainter({
+    required this.progress,
+    required this.color,
+    required this.track,
+  });
+
+  final double progress;
+  final Color color;
+  final Color track;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (math.min(size.width, size.height) / 2) - 10;
+    const start = math.pi * 0.75;
+    const sweep = math.pi * 1.5;
+    final trackPaint = Paint()
+      ..color = track
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 12
+      ..strokeCap = StrokeCap.round;
+    final valuePaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 12
+      ..strokeCap = StrokeCap.round
+      ..maskFilter = const MaskFilter.blur(BlurStyle.solid, 0.4);
+
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      start,
+      sweep,
+      false,
+      trackPaint,
+    );
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      start,
+      sweep * progress.clamp(0, 1),
+      false,
+      valuePaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SocGaugePainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.color != color ||
+        oldDelegate.track != track;
+  }
+}
+
 class _HeroMetric extends StatelessWidget {
   const _HeroMetric({required this.label, required this.value});
 
@@ -178,13 +271,16 @@ class _HeroMetric extends StatelessWidget {
     return Expanded(
       child: Column(
         children: [
-          Text(label, style: Theme.of(context).textTheme.labelSmall),
+          Text(
+            label.toUpperCase(),
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
           const SizedBox(height: 4),
           Text(
             value,
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+            style: phTabular(
+              Theme.of(context).textTheme.titleMedium,
+            ).copyWith(fontWeight: FontWeight.w700),
           ),
         ],
       ),
@@ -202,40 +298,43 @@ class _MosControlsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
-              child: Text(
-                'Quick Controls',
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
+            Text(
+              'MOSFET Controls',
+              style: Theme.of(context).textTheme.titleSmall,
             ),
-            SwitchListTile(
-              title: const Text('Charge MOSFET'),
-              subtitle: Text(info.chargeMosOn ? 'On' : 'Off'),
-              value: info.chargeMosOn,
-              onChanged: controller.savingToBms
-                  ? null
-                  : (value) => _confirmMos(
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _MosTile(
+                    title: 'Charge MOSFET',
+                    enabled: info.chargeMosOn,
+                    busy: controller.savingToBms,
+                    onChanged: (value) => _confirmMos(
                       context,
                       chargeOn: value,
                       dischargeOn: info.dischargeMosOn,
                     ),
-            ),
-            SwitchListTile(
-              title: const Text('Discharge MOSFET'),
-              subtitle: Text(info.dischargeMosOn ? 'On' : 'Off'),
-              value: info.dischargeMosOn,
-              onChanged: controller.savingToBms
-                  ? null
-                  : (value) => _confirmMos(
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _MosTile(
+                    title: 'Discharge MOSFET',
+                    enabled: info.dischargeMosOn,
+                    busy: controller.savingToBms,
+                    onChanged: (value) => _confirmMos(
                       context,
                       chargeOn: info.chargeMosOn,
                       dischargeOn: value,
                     ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -274,11 +373,73 @@ class _MosControlsCard extends StatelessWidget {
   }
 }
 
+class _MosTile extends StatelessWidget {
+  const _MosTile({
+    required this.title,
+    required this.enabled,
+    required this.busy,
+    required this.onChanged,
+  });
+
+  final String title;
+  final bool enabled;
+  final bool busy;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = enabled ? PhColors.emerald : PhColors.muted;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      padding: const EdgeInsets.fromLTRB(12, 12, 8, 10),
+      decoration: BoxDecoration(
+        color: enabled
+            ? PhColors.emerald.withValues(alpha: 0.08)
+            : Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: enabled
+              ? PhColors.emerald.withValues(alpha: 0.45)
+              : Theme.of(context).colorScheme.outline,
+        ),
+        boxShadow: enabled
+            ? [
+                BoxShadow(
+                  color: PhColors.emerald.withValues(alpha: 0.18),
+                  blurRadius: 14,
+                ),
+              ]
+            : null,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.labelLarge),
+          const SizedBox(height: 4),
+          Text(
+            enabled ? 'On' : 'Off',
+            style: TextStyle(color: accent, fontWeight: FontWeight.w700),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Switch(value: enabled, onChanged: busy ? null : onChanged),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _CellVoltagesCard extends StatelessWidget {
-  const _CellVoltagesCard({required this.cells, required this.cellCount});
+  const _CellVoltagesCard({
+    required this.cells,
+    required this.cellCount,
+    required this.info,
+  });
 
   final CellVoltages? cells;
   final int cellCount;
+  final BasicInfo info;
 
   @override
   Widget build(BuildContext context) {
@@ -293,16 +454,46 @@ class _CellVoltagesCard extends StatelessWidget {
     final maxMv = visible.isEmpty ? 0 : visible.reduce((a, b) => a > b ? a : b);
     final minMv = visible.isEmpty ? 0 : visible.reduce((a, b) => a < b ? a : b);
     final delta = visible.isEmpty ? 0 : maxMv - minMv;
+    final span = math.max(1, maxMv - minMv);
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Cell Voltages',
-              style: Theme.of(context).textTheme.titleSmall,
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Cell Voltages',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: PhColors.amber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: PhColors.amber.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Text(
+                    'Δ $delta mV',
+                    style: phTabular(
+                      const TextStyle(
+                        color: PhColors.amber,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 10),
             Row(
@@ -312,14 +503,14 @@ class _CellVoltagesCard extends StatelessWidget {
                 _SummaryChip(label: 'Cell Delta', value: '$delta mV'),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: count,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                childAspectRatio: 1.55,
+                crossAxisCount: 4,
+                childAspectRatio: 0.92,
                 crossAxisSpacing: 8,
                 mainAxisSpacing: 8,
               ),
@@ -328,32 +519,52 @@ class _CellVoltagesCard extends StatelessWidget {
                 final isHigh = visible.isNotEmpty && mv == maxMv;
                 final isLow =
                     visible.isNotEmpty && mv == minMv && maxMv != minMv;
+                final balancing = info.isBalancing(index);
                 final color = isHigh
-                    ? const Color(0xFFB45309)
+                    ? PhColors.amber
                     : isLow
-                    ? const Color(0xFFB42318)
-                    : Theme.of(context).colorScheme.primary;
+                    ? PhColors.coral
+                    : balancing
+                    ? PhColors.amber
+                    : PhColors.emerald;
+                final fill = mv == 0
+                    ? 0.0
+                    : ((mv - minMv) / span).clamp(0.08, 1.0);
                 return Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 8,
-                  ),
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
                   decoration: BoxDecoration(
+                    color: color.withValues(
+                      alpha: isHigh || isLow ? 0.10 : 0.04,
+                    ),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: color.withValues(alpha: 0.45)),
+                    border: Border.all(color: color.withValues(alpha: 0.35)),
                   ),
                   child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Cell ${index + 1}',
+                        'C${index + 1}',
                         style: Theme.of(context).textTheme.labelSmall,
                       ),
+                      const Spacer(),
                       Text(
                         mv == 0 ? '--' : '${(mv / 1000).toStringAsFixed(3)} V',
-                        style: TextStyle(
+                        style: phTabular(
+                          TextStyle(
+                            color: color,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(99),
+                        child: LinearProgressIndicator(
+                          value: fill,
+                          minHeight: 3,
                           color: color,
-                          fontWeight: FontWeight.w700,
+                          backgroundColor: color.withValues(alpha: 0.16),
                         ),
                       ),
                     ],
@@ -380,7 +591,10 @@ class _SummaryChip extends StatelessWidget {
       child: Column(
         children: [
           Text(label, style: Theme.of(context).textTheme.labelSmall),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
+          Text(
+            value,
+            style: phTabular(const TextStyle(fontWeight: FontWeight.w700)),
+          ),
         ],
       ),
     );
@@ -396,10 +610,9 @@ class _TempsAndAlertsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final normal = alerts.isEmpty;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -416,6 +629,7 @@ class _TempsAndAlertsCard extends StatelessWidget {
                   Chip(
                     label: Text(
                       'T${i + 1}  ${info.temperaturesC[i].toStringAsFixed(1)} °C',
+                      style: phTabular(null),
                     ),
                   ),
                 if (info.temperaturesC.isEmpty)
@@ -427,24 +641,20 @@ class _TempsAndAlertsCard extends StatelessWidget {
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: normal
-                    ? (dark ? const Color(0xFF14301F) : const Color(0xFFD9F5E3))
-                    : (dark
-                          ? const Color(0xFF3A1515)
-                          : const Color(0xFFF8D6D6)),
+                color: (normal ? PhColors.emerald : PhColors.coral).withValues(
+                  alpha: 0.12,
+                ),
                 borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: (normal ? PhColors.emerald : PhColors.coral)
+                      .withValues(alpha: 0.28),
+                ),
               ),
               child: Text(
                 normal ? 'Normal' : alerts.join('  •  '),
                 style: TextStyle(
                   fontWeight: FontWeight.w600,
-                  color: normal
-                      ? (dark
-                            ? const Color(0xFF5DDB8A)
-                            : const Color(0xFF1B7A3A))
-                      : (dark
-                            ? const Color(0xFFFF6B6B)
-                            : const Color(0xFFB42318)),
+                  color: normal ? PhColors.emerald : PhColors.coral,
                 ),
               ),
             ),

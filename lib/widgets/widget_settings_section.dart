@@ -17,7 +17,7 @@ class WidgetSettingsSection extends StatelessWidget {
         final settings = controller.settings;
         return Card(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 14, 12, 16),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

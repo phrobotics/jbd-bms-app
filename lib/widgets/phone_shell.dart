@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../theme/ph_colors.dart';
+
 /// Centers a phone-width column on desktop and Chrome while remaining
 /// full-bleed on a real handset.
 class PhoneShell extends StatelessWidget {
@@ -13,7 +15,7 @@ class PhoneShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return ColoredBox(
-      color: dark ? const Color(0xFF07090B) : const Color(0xFFE4EBE6),
+      color: dark ? const Color(0xFF07090B) : PhColors.lightBackground,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final width = constraints.maxWidth > maxWidth

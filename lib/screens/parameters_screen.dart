@@ -474,7 +474,7 @@ class _CellCountCard extends StatelessWidget {
     final current = controller.cellCount.clamp(4, 24);
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -582,7 +582,7 @@ class _EditableParameters extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -919,7 +919,7 @@ class _FactoryResetCard extends StatelessWidget {
           children: [
             FilledButton(
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFC62828),
+                backgroundColor: const Color(0xFFEF4444),
                 foregroundColor: Colors.white,
                 disabledBackgroundColor: const Color(0xFF7F1D1D),
                 padding: const EdgeInsets.symmetric(vertical: 14),

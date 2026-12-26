@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../protocol/jbd_soc.dart';
 import '../services/bms_controller.dart';
+import '../theme/ph_colors.dart';
+import '../theme/ph_theme.dart';
 
 Future<void> showSocCalibrateSheet(
   BuildContext context,
@@ -166,34 +168,52 @@ class _SocCalibrateSheetState extends State<SocCalibrateSheet> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
-            _MetricRow(
-              label: 'Current RSOC',
-              value: '${info?.socPercent ?? '--'}%',
-            ),
-            _MetricRow(
-              label: 'Remaining capacity',
-              value: info == null
-                  ? '--'
-                  : '${info.residualCapacityAh.toStringAsFixed(2)} Ah',
-            ),
-            _MetricRow(
-              label: 'Nominal / rated capacity',
-              value: _nominalAh <= 0
-                  ? '--'
-                  : '${_nominalAh.toStringAsFixed(2)} Ah',
-            ),
-            _MetricRow(
-              label: 'Pack voltage',
-              value: info == null
-                  ? '--'
-                  : '${info.packVoltageV.toStringAsFixed(2)} V',
-            ),
-            _MetricRow(
-              label: 'Average cell voltage',
-              value: avgCell == null ? '--' : '${avgCell.toStringAsFixed(3)} V',
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    _MetricRow(
+                      label: 'Current RSOC',
+                      value: '${info?.socPercent ?? '--'}%',
+                    ),
+                    _MetricRow(
+                      label: 'Remaining capacity',
+                      value: info == null
+                          ? '--'
+                          : '${info.residualCapacityAh.toStringAsFixed(2)} Ah',
+                    ),
+                    _MetricRow(
+                      label: 'Nominal / rated capacity',
+                      value: _nominalAh <= 0
+                          ? '--'
+                          : '${_nominalAh.toStringAsFixed(2)} Ah',
+                    ),
+                    _MetricRow(
+                      label: 'Pack voltage',
+                      value: info == null
+                          ? '--'
+                          : '${info.packVoltageV.toStringAsFixed(2)} V',
+                    ),
+                    _MetricRow(
+                      label: 'Average cell voltage',
+                      value: avgCell == null
+                          ? '--'
+                          : '${avgCell.toStringAsFixed(3)} V',
+                    ),
+                  ],
+                ),
+              ),
             ),
             const SizedBox(height: 16),
             Text('Target SOC', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 4),
+            Text(
+              '$_targetSoc%',
+              style: phTabular(
+                Theme.of(context).textTheme.headlineMedium,
+              ).copyWith(fontWeight: FontWeight.w800, color: PhColors.emerald),
+            ),
             Row(
               children: [
                 Expanded(
@@ -227,12 +247,25 @@ class _SocCalibrateSheetState extends State<SocCalibrateSheet> {
                 ),
               ],
             ),
-            Text(
-              'Remaining capacity to write: '
-              '${JbdSocCodec.rawToMah(_remainingRaw)} mAh '
-              '($_remainingRaw × 10 mAh / '
-              '${JbdSocCodec.rawToAh(_remainingRaw).toStringAsFixed(2)} Ah)',
-              style: Theme.of(context).textTheme.bodyMedium,
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: PhColors.emerald.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: PhColors.emerald.withValues(alpha: 0.28),
+                ),
+              ),
+              child: Text(
+                'Live write preview: '
+                '${JbdSocCodec.rawToAh(_remainingRaw).toStringAsFixed(2)} Ah  •  '
+                '${JbdSocCodec.rawToMah(_remainingRaw)} mAh  •  '
+                '$_remainingRaw × 10 mAh',
+                style: phTabular(
+                  Theme.of(context).textTheme.bodyMedium,
+                ).copyWith(color: PhColors.emerald),
+              ),
             ),
             const SizedBox(height: 16),
             FilledButton(
@@ -297,7 +330,10 @@ class _MetricRow extends StatelessWidget {
       child: Row(
         children: [
           Expanded(child: Text(label)),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text(
+            value,
+            style: phTabular(const TextStyle(fontWeight: FontWeight.w600)),
+          ),
         ],
       ),
     );

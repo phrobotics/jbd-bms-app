@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../protocol/uart_debug_entry.dart';
 import '../services/bms_controller.dart';
+import '../theme/ph_colors.dart';
+import '../theme/ph_theme.dart';
 
 class UartLogViewer extends StatelessWidget {
   const UartLogViewer({super.key, required this.controller});
@@ -12,10 +14,9 @@ class UartLogViewer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final entries = controller.uartDebugLog;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -53,15 +54,22 @@ class UartLogViewer extends StatelessWidget {
             const SizedBox(height: 8),
             Container(
               constraints: const BoxConstraints(minHeight: 180, maxHeight: 320),
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: dark ? const Color(0xFF0B1014) : const Color(0xFFF4F7F5),
-                borderRadius: BorderRadius.circular(12),
+                color: const Color(0xFF07090C),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: PhColors.hairline),
               ),
               child: entries.isEmpty
                   ? const Align(
                       alignment: Alignment.topLeft,
-                      child: Text('No UART packets yet.'),
+                      child: Text(
+                        'No UART packets yet.',
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          color: PhColors.muted,
+                        ),
+                      ),
                     )
                   : ListView.builder(
                       itemCount: entries.length,
@@ -72,20 +80,18 @@ class UartLogViewer extends StatelessWidget {
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (entry.label == 'RX')
-                                _AckBadge(entry: entry)
-                              else
-                                const SizedBox(width: 42),
+                              _LineBadge(entry: entry),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
                                   entry.line,
-                                  style: TextStyle(
-                                    fontFamily: 'monospace',
-                                    fontSize: 11,
-                                    color: entry.isErrorAck
-                                        ? Theme.of(context).colorScheme.error
-                                        : null,
+                                  style: phTabular(
+                                    TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 11,
+                                      height: 1.35,
+                                      color: _lineColor(entry),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -100,10 +106,17 @@ class UartLogViewer extends StatelessWidget {
       ),
     );
   }
+
+  Color _lineColor(UartDebugEntry entry) {
+    if (entry.label == 'TX') return PhColors.cyan;
+    if (entry.isErrorAck) return PhColors.coral;
+    if (entry.label == 'RX') return PhColors.emerald;
+    return PhColors.muted;
+  }
 }
 
-class _AckBadge extends StatelessWidget {
-  const _AckBadge({required this.entry});
+class _LineBadge extends StatelessWidget {
+  const _LineBadge({required this.entry});
 
   final UartDebugEntry entry;
 
@@ -111,18 +124,23 @@ class _AckBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final ack = entry.isAck;
     final error = entry.isErrorAck;
-    final label = ack
+    final tx = entry.label == 'TX';
+    final label = tx
+        ? 'TX'
+        : ack
         ? 'ACK 00'
         : error
         ? 'ERR ${entry.statusByte ?? '80'}'
-        : 'RX';
-    final color = ack
-        ? const Color(0xFF1F8A4C)
+        : entry.label;
+    final color = tx
+        ? PhColors.cyan
+        : ack
+        ? PhColors.emerald
         : error
-        ? Theme.of(context).colorScheme.error
-        : Theme.of(context).colorScheme.outline;
+        ? PhColors.coral
+        : PhColors.muted;
     return Container(
-      width: 42,
+      width: 52,
       padding: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.14),

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../theme/ph_theme.dart';
+
 class MetricTile extends StatelessWidget {
   const MetricTile({
     super.key,
@@ -23,7 +25,10 @@ class MetricTile extends StatelessWidget {
           children: [
             Text(label, style: Theme.of(context).textTheme.labelMedium),
             const SizedBox(height: 4),
-            Text(value, style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              value,
+              style: phTabular(Theme.of(context).textTheme.titleMedium),
+            ),
             if (hint != null)
               Text(hint!, style: Theme.of(context).textTheme.bodySmall),
           ],

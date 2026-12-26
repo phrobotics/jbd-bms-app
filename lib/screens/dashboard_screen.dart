@@ -98,7 +98,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           body: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                 child: Row(
                   children: [
                     ConnectionStatusPill(status: widget.controller.linkStatus),

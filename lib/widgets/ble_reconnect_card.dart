@@ -61,33 +61,31 @@ class BleReconnectControls extends StatelessWidget {
           ),
           const SizedBox(height: 8),
         ],
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            if (!connected &&
-                controller.hasRememberedBle &&
-                controller.connectionMode == BmsLinkMode.ble)
-              FilledButton.tonal(
-                onPressed: controller.connecting
-                    ? null
-                    : controller.connectRemembered,
-                child: Text(
-                  controller.reconnectPaused ? 'Connect' : 'Reconnect now',
-                ),
-              ),
-            if (canOpen)
-              FilledButton(
-                onPressed: onOpenRealtime,
-                child: const Text('Open Real-Time'),
-              ),
-            if (controller.hasRememberedBle)
-              OutlinedButton(
-                onPressed: controller.forgetBms,
-                child: const Text('Forget BMS'),
-              ),
-          ],
-        ),
+        if (!connected &&
+            controller.hasRememberedBle &&
+            controller.connectionMode == BmsLinkMode.ble) ...[
+          FilledButton.tonal(
+            onPressed: controller.connecting
+                ? null
+                : controller.connectRemembered,
+            child: Text(
+              controller.reconnectPaused ? 'Connect' : 'Reconnect now',
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (canOpen) ...[
+          FilledButton(
+            onPressed: onOpenRealtime,
+            child: const Text('Open Real-Time'),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (controller.hasRememberedBle)
+          OutlinedButton(
+            onPressed: controller.forgetBms,
+            child: const Text('Forget BMS'),
+          ),
       ],
     );
   }

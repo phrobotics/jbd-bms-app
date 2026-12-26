@@ -22,9 +22,8 @@ class _DiagnosticReportCardState extends State<DiagnosticReportCard> {
       builder: (context, _) {
         final hasEntries = widget.store.entries.isNotEmpty;
         return Card(
-          margin: const EdgeInsets.all(8),
           child: Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

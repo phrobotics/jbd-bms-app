@@ -108,70 +108,81 @@ class _ScanScreenState extends State<ScanScreen> {
           ),
           body: Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'UART V4  •  ${JbdConstants.uartBaudRate} bps 8N1',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 14),
-                        ConnectionModeSwitcher(
-                          controller: controller,
-                          compact: true,
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          controller.statusMessage ??
-                              (usbMode
-                                  ? 'Plug in a USB-to-UART adapter, then connect.'
-                                  : 'Scan for a JBD / Xiaoxiang Bluetooth module, then connect.'),
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                        const SizedBox(height: 14),
-                        BleReconnectControls(
-                          controller: controller,
-                          onOpenRealtime: _openDashboard,
-                        ),
-                        if (kIsWeb) ...[
+              Flexible(
+                fit: FlexFit.loose,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'UART V4  •  ${JbdConstants.uartBaudRate} bps 8N1',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 14),
+                          ConnectionModeSwitcher(
+                            controller: controller,
+                            compact: true,
+                          ),
                           const SizedBox(height: 12),
                           Text(
-                            'Web preview',
-                            style: Theme.of(context).textTheme.titleSmall,
+                            controller.statusMessage ??
+                                (usbMode
+                                    ? 'Plug in a USB-to-UART adapter, then connect.'
+                                    : 'Scan for a JBD / Xiaoxiang Bluetooth module, then connect.'),
+                            style: Theme.of(context).textTheme.bodyMedium,
                           ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Chrome cannot use Android BLE or USB-OTG. Load mock connected data to click through Monitor, Settings, and Service & Logs.',
-                            style: Theme.of(context).textTheme.bodySmall,
+                          const SizedBox(height: 14),
+                          BleReconnectControls(
+                            controller: controller,
+                            onOpenRealtime: _openDashboard,
                           ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              FilledButton(
-                                key: const Key('web_preview_ble'),
-                                onPressed: () =>
-                                    _startWebPreview(context, BmsLinkMode.ble),
-                                child: const Text('Preview Connected BLE'),
-                              ),
-                              FilledButton.tonal(
-                                key: const Key('web_preview_usb'),
-                                onPressed: () =>
-                                    _startWebPreview(context, BmsLinkMode.usb),
-                                child: const Text(
-                                  'Preview Connected USB (OTG)',
+                          if (kIsWeb) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              'Web preview',
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Chrome cannot use Android BLE or USB-OTG. Load mock connected data to click through Monitor, Settings, and Service & Logs.',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                FilledButton(
+                                  key: const Key('web_preview_ble'),
+                                  onPressed: () => _startWebPreview(
+                                    context,
+                                    BmsLinkMode.ble,
+                                  ),
+                                  child: const Text('Preview Connected BLE'),
                                 ),
-                              ),
-                            ],
-                          ),
+                                FilledButton(
+                                  key: const Key('web_preview_usb'),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF38BDF8),
+                                    foregroundColor: const Color(0xFF082F49),
+                                  ),
+                                  onPressed: () => _startWebPreview(
+                                    context,
+                                    BmsLinkMode.usb,
+                                  ),
+                                  child: const Text(
+                                    'Preview Connected USB (OTG)',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -199,6 +210,8 @@ class _ScanScreenState extends State<ScanScreen> {
           ),
           floatingActionButton: usbMode
               ? FloatingActionButton.extended(
+                  backgroundColor: const Color(0xFF38BDF8),
+                  foregroundColor: const Color(0xFF082F49),
                   onPressed: controller.connecting
                       ? null
                       : () => _connectUsb(context),

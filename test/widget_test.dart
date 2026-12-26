@@ -96,7 +96,7 @@ void main() {
     expect(find.text('Settings'), findsOneWidget);
     expect(find.text('Service & Logs'), findsOneWidget);
     expect(find.text('80%'), findsOneWidget);
-    expect(find.text('Pack Voltage'), findsOneWidget);
+    expect(find.text('PACK VOLTAGE'), findsOneWidget);
     expect(find.text('Charge MOSFET'), findsOneWidget);
     expect(find.text('Discharge MOSFET'), findsOneWidget);
 
@@ -134,19 +134,28 @@ void main() {
     expect(find.text('SOC Calibration'), findsOneWidget);
     expect(find.text('Set / Calibrate SOC'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('soc_set_calibrate_button')));
+    final socButton = find.byKey(const Key('soc_set_calibrate_button'));
+    await tester.ensureVisible(socButton);
+    await tester.pumpAndSettle();
+    await tester.tap(socButton);
     await tester.pumpAndSettle();
     expect(find.text('Current RSOC'), findsOneWidget);
     expect(find.text('Remaining capacity'), findsOneWidget);
     expect(find.text('Nominal / rated capacity'), findsOneWidget);
     expect(find.text('Sync 100% Full'), findsOneWidget);
-    await tester.tapAt(const Offset(8, 8));
+    Navigator.of(tester.element(find.text('Current RSOC'))).pop();
     await tester.pumpAndSettle();
 
+    final settingsScrollableAfterSheet = find
+        .descendant(
+          of: find.byType(ParametersScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
     await tester.scrollUntilVisible(
       find.text('Cell Count (4S–24S)'),
-      200,
-      scrollable: settingsScrollable,
+      -200,
+      scrollable: settingsScrollableAfterSheet,
     );
     expect(find.text('Cell Count (4S–24S)'), findsOneWidget);
     await tester.scrollUntilVisible(
