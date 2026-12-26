@@ -10,8 +10,10 @@ import 'package:jbd_bms/screens/parameters_screen.dart';
 import 'package:jbd_bms/screens/realtime_screen.dart';
 import 'package:jbd_bms/screens/service_logs_screen.dart';
 import 'package:jbd_bms/services/bms_controller.dart';
+import 'package:jbd_bms/services/plan_controller.dart';
 import 'package:jbd_bms/services/theme_controller.dart';
 import 'package:jbd_bms/services/widget_controller.dart' as widget_sync;
+import 'package:jbd_bms/widgets/upgrade_pro.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -48,6 +50,7 @@ void main() {
 
     expect(find.text('Settings'), findsOneWidget);
     expect(find.text('Dark Mode'), findsOneWidget);
+    expect(find.text('Pro Plan Preview (Test)'), findsOneWidget);
     expect(themeController.isDarkMode, isTrue);
 
     await tester.tap(find.byKey(const Key('dark_mode_switch')));
@@ -81,6 +84,8 @@ void main() {
       ..hardwareVersion = 'SP16S';
     final themeController = ThemeController();
     final widgetController = widget_sync.WidgetController();
+    final planController = PlanController();
+    await planController.setProPreview(true);
 
     await tester.pumpWidget(
       MaterialApp(
@@ -88,6 +93,7 @@ void main() {
           controller: controller,
           themeController: themeController,
           widgetController: widgetController,
+          planController: planController,
         ),
       ),
     );
@@ -97,8 +103,60 @@ void main() {
     expect(find.text('Service & Logs'), findsOneWidget);
     expect(find.text('80%'), findsOneWidget);
     expect(find.text('PACK VOLTAGE'), findsOneWidget);
-    expect(find.text('Charge MOSFET'), findsOneWidget);
-    expect(find.text('Discharge MOSFET'), findsOneWidget);
+    await tester.ensureVisible(find.text('CHG'));
+    await tester.pumpAndSettle();
+    expect(find.text('CHG'), findsOneWidget);
+    expect(find.text('DSG'), findsOneWidget);
+    expect(find.text('Discharge Ah Calculator'), findsNothing);
+    final semantics = tester.ensureSemantics();
+    expect(find.bySemanticsLabel('Charge MOSFET'), findsOneWidget);
+    expect(find.bySemanticsLabel('Discharge MOSFET'), findsOneWidget);
+    semantics.dispose();
+
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Change MOSFET state?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Calculate Discharging (Ah Test)'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('calculate_discharging_switch')));
+    await tester.pumpAndSettle();
+    expect(controller.ahTest.enabled, isTrue);
+
+    await tester.tap(find.text('Monitor'));
+    await tester.pumpAndSettle();
+
+    final monitorScrollable = find
+        .descendant(
+          of: find.byType(RealtimeScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Discharge Ah Calculator'),
+      200,
+      scrollable: monitorScrollable,
+    );
+    expect(find.text('Discharge Ah Calculator'), findsOneWidget);
+    expect(find.text('0.00 Ah'), findsOneWidget);
+    expect(find.text('Pause'), findsOneWidget);
+    expect(find.text('00:00:00'), findsOneWidget);
+    final pauseButton = find.byKey(const Key('ah_test_pause'));
+    await tester.ensureVisible(pauseButton);
+    await tester.pumpAndSettle();
+    await tester.tap(pauseButton);
+    await tester.pump();
+    expect(find.text('Resume'), findsOneWidget);
+    final ahResetButton = find.byKey(const Key('ah_test_reset'));
+    await tester.ensureVisible(ahResetButton);
+    await tester.pumpAndSettle();
+    await tester.tap(ahResetButton);
+    await tester.pump();
+    expect(find.text('0.00 Ah'), findsOneWidget);
+    expect(find.text('Pause'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.text('Normal'),
@@ -112,10 +170,14 @@ void main() {
     );
     expect(find.text('Normal'), findsOneWidget);
     expect(find.text('Cell Delta'), findsOneWidget);
+    expect(find.text('C1'), findsOneWidget);
+    expect(find.text('3.320V'), findsWidgets);
 
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
 
+    expect(find.text('Pro Plan Preview (Test)'), findsOneWidget);
+    expect(find.text('Calculate Discharging (Ah Test)'), findsOneWidget);
     expect(find.text('Battery & Chemistry Profile'), findsOneWidget);
     expect(find.text('LFP (3.65V)'), findsOneWidget);
     expect(find.text('NMC (4.20V)'), findsOneWidget);
@@ -242,6 +304,86 @@ void main() {
     );
     expect(find.text('AA:BB:CC:DD:EE:FF'), findsOneWidget);
     expect(find.text('SP16S'), findsWidgets);
+
+    await controller.ahTest.setEnabled(false);
+  });
+
+  testWidgets('free customer view hides pro tools until preview is enabled', (
+    WidgetTester tester,
+  ) async {
+    final controller = BmsController()
+      ..basicInfo = _sampleInfo()
+      ..parameters = BmsParameters.fromRegisterMap(_sampleRegisters())
+      ..draftParameters = BmsParameters.fromRegisterMap(_sampleRegisters())
+      ..cellVoltages = CellVoltages(List<int>.filled(16, 3320))
+      ..deviceName = 'JBD-TEST'
+      ..macAddress = 'AA:BB:CC:DD:EE:FF'
+      ..hardwareVersion = 'SP16S';
+    final themeController = ThemeController();
+    final widgetController = widget_sync.WidgetController();
+    final planController = PlanController();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardScreen(
+          controller: controller,
+          themeController: themeController,
+          widgetController: widgetController,
+          planController: planController,
+        ),
+      ),
+    );
+
+    expect(find.text('80%'), findsOneWidget);
+    expect(find.text('PACK VOLTAGE'), findsOneWidget);
+    expect(find.text('CURRENT'), findsOneWidget);
+    expect(find.text('POWER'), findsOneWidget);
+    expect(find.text(upgradeProMessage), findsOneWidget);
+    expect(find.text('CHG'), findsNothing);
+    expect(find.text('DSG'), findsNothing);
+    expect(find.text('Discharge Ah Calculator'), findsNothing);
+    expect(find.text('Cell Voltages'), findsNothing);
+
+    final upgradeButton = find.byKey(const Key('upgrade_to_pro_button'));
+    await tester.ensureVisible(upgradeButton);
+    await tester.pumpAndSettle();
+    await tester.tap(upgradeButton);
+    await tester.pumpAndSettle();
+    expect(find.text('PH B Pack Pro'), findsOneWidget);
+    expect(
+      find.text(
+        'Payment is not connected yet. This sheet is a placeholder for the real checkout flow.',
+      ),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(find.text('Close'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Service & Logs'));
+    await tester.pumpAndSettle();
+    expect(find.text(upgradeProMessage), findsOneWidget);
+    expect(find.text('TX/RX Hex Log'), findsNothing);
+    expect(find.text('BMS Password'), findsNothing);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pro Plan Preview (Test)'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('pro_plan_preview_switch')));
+    await tester.pumpAndSettle();
+    expect(planController.isPro, isTrue);
+
+    await tester.tap(find.text('Monitor'));
+    await tester.pumpAndSettle();
+    expect(find.text('CHG'), findsOneWidget);
+    expect(find.text('DSG'), findsOneWidget);
+    expect(find.text(upgradeProMessage), findsNothing);
+
+    await tester.tap(find.text('Service & Logs'));
+    await tester.pumpAndSettle();
+    expect(find.text('BMS Password'), findsOneWidget);
+    expect(find.text(upgradeProMessage), findsNothing);
   });
 }
 

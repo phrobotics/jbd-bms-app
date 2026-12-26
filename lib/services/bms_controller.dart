@@ -21,6 +21,7 @@ import '../protocol/jbd_password.dart';
 import '../protocol/jbd_soc.dart';
 import '../protocol/uart_debug_entry.dart';
 import 'bluetooth_service.dart';
+import 'discharge_ah_tracker.dart';
 import 'jbd_transport.dart';
 import 'last_bms_store.dart';
 import 'permission_service.dart';
@@ -38,13 +39,16 @@ class BmsController extends ChangeNotifier {
   }) : bluetooth = bluetooth ?? JbdBluetoothService(),
        usb = usb ?? JbdUsbSerialService(),
        permissions = permissions ?? PermissionService(),
-       lastBmsStore = lastBmsStore ?? LastBmsStore();
+       lastBmsStore = lastBmsStore ?? LastBmsStore() {
+    ahTest.addListener(notifyListeners);
+  }
 
   final JbdBluetoothService bluetooth;
   final JbdUsbSerialService usb;
   final PermissionService permissions;
   final LastBmsStore lastBmsStore;
   final DiagnosticReportStore diagnostics = DiagnosticReportStore();
+  final DischargeAhTracker ahTest = DischargeAhTracker();
   WidgetController? widgets;
 
   final List<JbdScanDevice> devices = [];
@@ -167,6 +171,7 @@ class BmsController extends ChangeNotifier {
       : 'JBD UART V4';
 
   Future<void> initialize() async {
+    await ahTest.load();
     if (kIsWeb) {
       await refreshUsbDevices();
       statusMessage =
@@ -302,7 +307,7 @@ class BmsController extends ChangeNotifier {
     rememberedMode = mode;
     autoReconnectEnabled = mode == BmsLinkMode.ble;
     hardwareVersion = 'SP16S-PREVIEW';
-    basicInfo = WebPreviewData.basicInfo();
+    _setBasicInfo(WebPreviewData.basicInfo());
     cellVoltages = WebPreviewData.cells();
     parameters = WebPreviewData.parameters();
     draftParameters = parameters;
@@ -726,7 +731,11 @@ class BmsController extends ChangeNotifier {
   Future<void> _refreshBody() async {
     if (!isConnected) return;
     if (kIsWeb) {
-      basicInfo ??= WebPreviewData.basicInfo();
+      if (basicInfo == null) {
+        _setBasicInfo(WebPreviewData.basicInfo());
+      } else {
+        ahTest.onReading(basicInfo);
+      }
       cellVoltages ??= WebPreviewData.cells();
       lastError = null;
       notifyListeners();
@@ -736,7 +745,7 @@ class BmsController extends ChangeNotifier {
       final infoResponse = await transport.send(
         JbdRequest.read(JbdConstants.cmdBasicInfo),
       );
-      basicInfo = BasicInfo.fromResponse(infoResponse);
+      _setBasicInfo(BasicInfo.fromResponse(infoResponse));
 
       final cellResponse = await transport.send(
         JbdRequest.read(JbdConstants.cmdCellVoltages),
@@ -845,6 +854,16 @@ class BmsController extends ChangeNotifier {
       cellCount: current.cellCount > 0 ? current.cellCount : cellCount,
       current: current,
     );
+    if (kIsWeb) {
+      parameters = profile.parameters;
+      draftParameters = profile.parameters;
+      selectedChemistry = target;
+      successMessage = '${target.shortLabel} defaults written to the BMS.';
+      statusMessage = successMessage;
+      lastError = null;
+      notifyListeners();
+      return true;
+    }
     return _writeRegisters(
       profile.registers,
       success: '${target.shortLabel} defaults written to the BMS.',
@@ -918,10 +937,12 @@ class BmsController extends ChangeNotifier {
     }
 
     if (kIsWeb) {
-      basicInfo = WebPreviewData.basicInfo(
-        socPercent: targetSoc,
-        chargeMosOn: info.chargeMosOn,
-        dischargeMosOn: info.dischargeMosOn,
+      _setBasicInfo(
+        WebPreviewData.basicInfo(
+          socPercent: targetSoc,
+          chargeMosOn: info.chargeMosOn,
+          dischargeMosOn: info.dischargeMosOn,
+        ),
       );
       successMessage =
           'Web preview SOC set to $targetSoc%. Android builds write register 0xE0.';
@@ -984,7 +1005,7 @@ class BmsController extends ChangeNotifier {
       final infoResponse = await transport.send(
         JbdRequest.read(JbdConstants.cmdBasicInfo),
       );
-      basicInfo = BasicInfo.fromResponse(infoResponse);
+      _setBasicInfo(BasicInfo.fromResponse(infoResponse));
       transport.logStep(
         'SOC SET 0x03 RX ${transport.lastRxHex.isEmpty ? infoResponse.hex : transport.lastRxHex} '
         'RSOC=${basicInfo!.socPercent}% remaining=${basicInfo!.residualCapacityAh.toStringAsFixed(2)} Ah',
@@ -1177,10 +1198,12 @@ class BmsController extends ChangeNotifier {
     if (kIsWeb) {
       final info = basicInfo;
       if (info != null) {
-        basicInfo = WebPreviewData.basicInfo(
-          socPercent: info.socPercent,
-          chargeMosOn: chargeOn,
-          dischargeMosOn: dischargeOn,
+        _setBasicInfo(
+          WebPreviewData.basicInfo(
+            socPercent: info.socPercent,
+            chargeMosOn: chargeOn,
+            dischargeMosOn: dischargeOn,
+          ),
         );
       }
       notifyListeners();
@@ -2035,8 +2058,15 @@ class BmsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _setBasicInfo(BasicInfo info) {
+    basicInfo = info;
+    ahTest.onReading(info);
+  }
+
   @override
   void dispose() {
+    ahTest.removeListener(notifyListeners);
+    ahTest.dispose();
     _pollTimer?.cancel();
     _reconnectTimer?.cancel();
     bluetooth.onUnexpectedDisconnect = null;

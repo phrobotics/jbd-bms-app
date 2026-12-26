@@ -15,170 +15,134 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:orientation="vertical"
-        android:padding="12dp">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="6dp"
+        android:paddingBottom="8dp">
+
+        <TextView
+            android:id="@+id/widget_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="PH B Pack"
+            android:textColor="#C5D0C8"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_soc"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:maxLines="1"
+            android:text="--%"
+            android:textColor="#22C55E"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <ImageView
+            android:id="@+id/widget_charge_icon"
+            android:layout_width="12dp"
+            android:layout_height="12dp"
+            android:layout_marginStart="4dp"
+            android:contentDescription="Charge state"
+            android:src="@drawable/ic_widget_bolt"
+            android:visibility="gone" />
 
         <LinearLayout
-            android:layout_width="match_parent"
+            android:id="@+id/widget_voltage_block"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <TextView
-                android:id="@+id/widget_title"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Ph"
-                android:textColor="#C5D0C8"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-
-            <ImageView
-                android:id="@+id/widget_refresh"
-                android:layout_width="26dp"
-                android:layout_height="26dp"
-                android:contentDescription="Refresh"
-                android:padding="4dp"
-                android:src="@drawable/ic_widget_refresh" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/widget_soc"
+                android:id="@+id/widget_voltage"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="--%"
-                android:textColor="#22C55E"
-                android:textSize="28sp"
-                android:textStyle="bold" />
-
-            <ImageView
-                android:id="@+id/widget_charge_icon"
-                android:layout_width="16dp"
-                android:layout_height="16dp"
-                android:layout_marginStart="8dp"
-                android:contentDescription="Charge state"
-                android:src="@drawable/ic_widget_bolt"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/widget_status"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/widget_badge"
-                android:paddingStart="8dp"
-                android:paddingTop="2dp"
-                android:paddingEnd="8dp"
-                android:paddingBottom="2dp"
-                android:text="Idle"
-                android:textColor="#C5D0C8"
+                android:maxLines="1"
+                android:text="-- V"
+                android:textColor="#FFFFFFFF"
                 android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <LinearLayout
-            android:layout_width="match_parent"
+        <TextView
+            android:id="@+id/widget_status"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:id="@+id/widget_voltage_block"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/widget_voltage_label"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Voltage"
-                    android:textColor="#C5D0C8"
-                    android:textSize="10sp" />
-
-                <TextView
-                    android:id="@+id/widget_voltage"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="-- V"
-                    android:textColor="#FFFFFFFF"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/widget_eta_label"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="ETA"
-                    android:textColor="#C5D0C8"
-                    android:textSize="10sp" />
-
-                <TextView
-                    android:id="@+id/widget_eta"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="--"
-                    android:textColor="#FFFFFFFF"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="8dp"
-            android:layout_marginTop="8dp">
-
-            <ProgressBar
-                android:id="@+id/widget_progress_green"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="match_parent"
-                android:layout_height="8dp"
-                android:max="100"
-                android:progressDrawable="@drawable/widget_progress_green" />
-
-            <ProgressBar
-                android:id="@+id/widget_progress_amber"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="match_parent"
-                android:layout_height="8dp"
-                android:max="100"
-                android:progressDrawable="@drawable/widget_progress_amber"
-                android:visibility="gone" />
-
-            <ProgressBar
-                android:id="@+id/widget_progress_red"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="match_parent"
-                android:layout_height="8dp"
-                android:max="100"
-                android:progressDrawable="@drawable/widget_progress_red"
-                android:visibility="gone" />
-        </FrameLayout>
+            android:layout_marginStart="6dp"
+            android:background="@drawable/widget_badge"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingStart="6dp"
+            android:paddingTop="1dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="1dp"
+            android:text="Idle"
+            android:textColor="#C5D0C8"
+            android:textSize="10sp"
+            android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/widget_updated"
-            android:layout_width="match_parent"
+            android:id="@+id/widget_eta"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="Last updated --"
-            android:textColor="#C5D0C8"
-            android:textSize="10sp" />
+            android:layout_marginStart="6dp"
+            android:maxLines="1"
+            android:text="--"
+            android:textColor="#FFFFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <ImageView
+            android:id="@+id/widget_refresh"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_marginStart="2dp"
+            android:contentDescription="Refresh"
+            android:padding="3dp"
+            android:src="@drawable/ic_widget_refresh" />
     </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_gravity="bottom"
+        android:layout_marginStart="10dp"
+        android:layout_marginEnd="10dp"
+        android:layout_marginBottom="3dp">
+
+        <ProgressBar
+            android:id="@+id/widget_progress_green"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:max="100"
+            android:progressDrawable="@drawable/widget_progress_green" />
+
+        <ProgressBar
+            android:id="@+id/widget_progress_amber"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:max="100"
+            android:progressDrawable="@drawable/widget_progress_amber"
+            android:visibility="gone" />
+
+        <ProgressBar
+            android:id="@+id/widget_progress_red"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:max="100"
+            android:progressDrawable="@drawable/widget_progress_red"
+            android:visibility="gone" />
+    </FrameLayout>
 </FrameLayout>

@@ -3,39 +3,63 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../models/basic_info.dart';
+import '../models/battery_chemistry.dart';
 import '../models/bms_parameters.dart';
 import '../models/cell_voltages.dart';
+import '../models/discharge_ah_test.dart';
 import '../services/bms_controller.dart';
+import '../services/plan_controller.dart';
 import '../theme/ph_colors.dart';
 import '../theme/ph_theme.dart';
+import '../widgets/cell_battery_icon.dart';
+import '../widgets/upgrade_pro.dart';
 
 class RealtimeScreen extends StatelessWidget {
-  const RealtimeScreen({super.key, required this.controller});
+  const RealtimeScreen({
+    super.key,
+    required this.controller,
+    required this.planController,
+  });
 
   final BmsController controller;
+  final PlanController planController;
 
   @override
   Widget build(BuildContext context) {
-    final info = controller.basicInfo!;
-    final cells = controller.visibleCells;
-    final params = controller.parameters;
-    final alerts = _alerts(info, cells, params);
+    return AnimatedBuilder(
+      animation: planController,
+      builder: (context, _) {
+        final info = controller.basicInfo!;
+        final cells = controller.visibleCells;
+        final params = controller.parameters;
+        final alerts = _alerts(info, cells, params);
+        final isPro = planController.isPro;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-      children: [
-        _HeroSummaryCard(controller: controller, info: info),
-        const SizedBox(height: 12),
-        _MosControlsCard(controller: controller, info: info),
-        const SizedBox(height: 12),
-        _CellVoltagesCard(
-          cells: cells,
-          cellCount: controller.cellCount,
-          info: info,
-        ),
-        const SizedBox(height: 12),
-        _TempsAndAlertsCard(info: info, alerts: alerts),
-      ],
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+          children: [
+            _HeroSummaryCard(controller: controller, info: info),
+            const SizedBox(height: 12),
+            if (isPro) ...[
+              _MosControlsCard(controller: controller, info: info),
+              const SizedBox(height: 12),
+              if (controller.ahTest.enabled) ...[
+                _DischargeAhCard(controller: controller, info: info),
+                const SizedBox(height: 12),
+              ],
+              _CellVoltagesCard(
+                cells: cells,
+                cellCount: controller.cellCount,
+                info: info,
+                chemistry: controller.selectedChemistry,
+              ),
+              const SizedBox(height: 12),
+              _TempsAndAlertsCard(info: info, alerts: alerts),
+            ] else
+              const UpgradeProCard(),
+          ],
+        );
+      },
     );
   }
 
@@ -306,12 +330,13 @@ class _MosControlsCard extends StatelessWidget {
               'MOSFET Controls',
               style: Theme.of(context).textTheme.titleSmall,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             Row(
               children: [
                 Expanded(
-                  child: _MosTile(
-                    title: 'Charge MOSFET',
+                  child: _MosPill(
+                    label: 'CHG',
+                    semanticsLabel: 'Charge MOSFET',
                     enabled: info.chargeMosOn,
                     busy: controller.savingToBms,
                     onChanged: (value) => _confirmMos(
@@ -321,10 +346,11 @@ class _MosControlsCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
-                  child: _MosTile(
-                    title: 'Discharge MOSFET',
+                  child: _MosPill(
+                    label: 'DSG',
+                    semanticsLabel: 'Discharge MOSFET',
                     enabled: info.dischargeMosOn,
                     busy: controller.savingToBms,
                     onChanged: (value) => _confirmMos(
@@ -373,56 +399,182 @@ class _MosControlsCard extends StatelessWidget {
   }
 }
 
-class _MosTile extends StatelessWidget {
-  const _MosTile({
-    required this.title,
+class _MosPill extends StatelessWidget {
+  const _MosPill({
+    required this.label,
+    required this.semanticsLabel,
     required this.enabled,
     required this.busy,
     required this.onChanged,
   });
 
-  final String title;
+  final String label;
+  final String semanticsLabel;
   final bool enabled;
   final bool busy;
   final ValueChanged<bool> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final accent = enabled ? PhColors.emerald : PhColors.muted;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
-      padding: const EdgeInsets.fromLTRB(12, 12, 8, 10),
-      decoration: BoxDecoration(
-        color: enabled
-            ? PhColors.emerald.withValues(alpha: 0.08)
-            : Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: enabled
-              ? PhColors.emerald.withValues(alpha: 0.45)
-              : Theme.of(context).colorScheme.outline,
+    final dot = enabled ? PhColors.emerald : PhColors.coral;
+    return Semantics(
+      container: true,
+      label: semanticsLabel,
+      toggled: enabled,
+      child: Container(
+        height: 40,
+        padding: const EdgeInsets.fromLTRB(10, 0, 4, 0),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: Theme.of(context).colorScheme.outline),
         ),
-        boxShadow: enabled
-            ? [
-                BoxShadow(
-                  color: PhColors.emerald.withValues(alpha: 0.18),
-                  blurRadius: 14,
+        child: Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: ExcludeSemantics(
+                child: Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.4,
+                  ),
                 ),
-              ]
-            : null,
+              ),
+            ),
+            Transform.scale(
+              scale: 0.78,
+              child: Switch(
+                value: enabled,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                onChanged: busy ? null : onChanged,
+              ),
+            ),
+          ],
+        ),
       ),
+    );
+  }
+}
+
+class _DischargeAhCard extends StatelessWidget {
+  const _DischargeAhCard({required this.controller, required this.info});
+
+  final BmsController controller;
+  final BasicInfo info;
+
+  @override
+  Widget build(BuildContext context) {
+    final test = controller.ahTest.snapshot;
+    final running = test.status == DischargeAhStatus.running;
+    final paused = test.status == DischargeAhStatus.paused;
+    final startV = test.startVoltageV ?? info.packVoltageV;
+    final nowV = test.currentVoltageV ?? info.packVoltageV;
+    final dischargeA = info.currentA < -0.05 ? info.currentA.abs() : 0.0;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Discharge Ah Calculator',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              paused
+                  ? 'Paused. Resume to keep coulomb-counting discharge current.'
+                  : 'Counts amp-hours while the pack is discharging.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              test.capacityLabel,
+              style: phTabular(
+                Theme.of(context).textTheme.headlineMedium,
+              ).copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                _AhMetric(
+                  label: 'Live Discharge Current',
+                  value: '${dischargeA.toStringAsFixed(2)} A',
+                ),
+                _AhMetric(label: 'Elapsed Time', value: test.elapsedLabel),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                _AhMetric(
+                  label: 'Start Voltage',
+                  value: '${startV.toStringAsFixed(2)} V',
+                ),
+                _AhMetric(
+                  label: 'Current Voltage',
+                  value: '${nowV.toStringAsFixed(2)} V',
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (running)
+                  FilledButton.tonal(
+                    key: const Key('ah_test_pause'),
+                    onPressed: () => controller.ahTest.pause(),
+                    child: const Text('Pause'),
+                  )
+                else
+                  FilledButton(
+                    key: const Key('ah_test_resume'),
+                    onPressed: controller.ahTest.resume,
+                    child: const Text('Resume'),
+                  ),
+                OutlinedButton(
+                  key: const Key('ah_test_reset'),
+                  onPressed: () => controller.ahTest.reset(info: info),
+                  child: const Text('Reset'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AhMetric extends StatelessWidget {
+  const _AhMetric({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: Theme.of(context).textTheme.labelLarge),
-          const SizedBox(height: 4),
+          Text(label, style: Theme.of(context).textTheme.labelSmall),
+          const SizedBox(height: 2),
           Text(
-            enabled ? 'On' : 'Off',
-            style: TextStyle(color: accent, fontWeight: FontWeight.w700),
-          ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: Switch(value: enabled, onChanged: busy ? null : onChanged),
+            value,
+            style: phTabular(
+              Theme.of(context).textTheme.titleSmall,
+            ).copyWith(fontWeight: FontWeight.w700),
           ),
         ],
       ),
@@ -435,11 +587,13 @@ class _CellVoltagesCard extends StatelessWidget {
     required this.cells,
     required this.cellCount,
     required this.info,
+    required this.chemistry,
   });
 
   final CellVoltages? cells;
   final int cellCount;
   final BasicInfo info;
+  final BatteryChemistry chemistry;
 
   @override
   Widget build(BuildContext context) {
@@ -454,7 +608,6 @@ class _CellVoltagesCard extends StatelessWidget {
     final maxMv = visible.isEmpty ? 0 : visible.reduce((a, b) => a > b ? a : b);
     final minMv = visible.isEmpty ? 0 : visible.reduce((a, b) => a < b ? a : b);
     final delta = visible.isEmpty ? 0 : maxMv - minMv;
-    final span = math.max(1, maxMv - minMv);
 
     return Card(
       child: Padding(
@@ -510,61 +663,49 @@ class _CellVoltagesCard extends StatelessWidget {
               itemCount: count,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 4,
-                childAspectRatio: 0.92,
+                childAspectRatio: 0.72,
                 crossAxisSpacing: 8,
                 mainAxisSpacing: 8,
               ),
               itemBuilder: (context, index) {
                 final mv = index < visible.length ? visible[index] : 0;
-                final isHigh = visible.isNotEmpty && mv == maxMv;
-                final isLow =
-                    visible.isNotEmpty && mv == minMv && maxMv != minMv;
+                final fill = mv <= 0 ? 0.0 : chemistry.fillForMillivolts(mv);
+                final color = cellFillColor(fill);
                 final balancing = info.isBalancing(index);
-                final color = isHigh
-                    ? PhColors.amber
-                    : isLow
-                    ? PhColors.coral
-                    : balancing
-                    ? PhColors.amber
-                    : PhColors.emerald;
-                final fill = mv == 0
-                    ? 0.0
-                    : ((mv - minMv) / span).clamp(0.08, 1.0);
                 return Container(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+                  padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
                   decoration: BoxDecoration(
-                    color: color.withValues(
-                      alpha: isHigh || isLow ? 0.10 : 0.04,
-                    ),
+                    color: color.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: color.withValues(alpha: 0.35)),
                   ),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'C${index + 1}',
-                        style: Theme.of(context).textTheme.labelSmall,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'C${index + 1}',
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                          ),
+                          if (balancing)
+                            Icon(Icons.balance, size: 12, color: color),
+                        ],
                       ),
-                      const Spacer(),
+                      const SizedBox(height: 6),
+                      Expanded(
+                        child: CellBatteryIcon(fill: fill, color: color),
+                      ),
+                      const SizedBox(height: 6),
                       Text(
-                        mv == 0 ? '--' : '${(mv / 1000).toStringAsFixed(3)} V',
+                        mv <= 0 ? '--' : '${(mv / 1000).toStringAsFixed(3)}V',
                         style: phTabular(
                           TextStyle(
                             color: color,
                             fontWeight: FontWeight.w800,
-                            fontSize: 12,
+                            fontSize: 11,
                           ),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(99),
-                        child: LinearProgressIndicator(
-                          value: fill,
-                          minHeight: 3,
-                          color: color,
-                          backgroundColor: color.withValues(alpha: 0.16),
                         ),
                       ),
                     ],

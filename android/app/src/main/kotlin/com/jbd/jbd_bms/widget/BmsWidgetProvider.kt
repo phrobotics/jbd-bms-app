@@ -15,9 +15,6 @@ import com.jbd.jbd_bms.MainActivity
 import com.jbd.jbd_bms.R
 import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetProvider
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class BmsWidgetProvider : HomeWidgetProvider() {
     override fun onUpdate(
@@ -68,23 +65,20 @@ class BmsWidgetProvider : HomeWidgetProvider() {
         ) {
             val data = WidgetStore.read(context)
             val options = manager.getAppWidgetOptions(widgetId)
-            val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
-            val minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
-            val compactPref = WidgetStore.get(data, "layout", "detailed") == "compact"
-            val compact = compactPref || minWidth < 180 || minHeight < 120
-            val layout = if (compact) R.layout.widget_bms_compact else R.layout.widget_bms_detailed
+            val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320)
             try {
-                val views = RemoteViews(context.packageName, layout)
-                bind(context, views, data, compact)
+                val views = RemoteViews(context.packageName, R.layout.widget_bms_compact)
+                bind(context, views, data, minWidth)
                 manager.updateAppWidget(widgetId, views)
             } catch (_: Exception) {
                 val fallback = RemoteViews(
                     context.packageName,
                     R.layout.widget_bms_compact,
                 )
-                fallback.setTextViewText(R.id.widget_title, "Ph")
+                fallback.setTextViewText(R.id.widget_title, "PH B Pack")
                 fallback.setTextViewText(R.id.widget_soc, "--%")
                 fallback.setTextViewText(R.id.widget_status, "Disconnected")
+                fallback.setTextViewText(R.id.widget_voltage, "-- V")
                 fallback.setTextViewText(R.id.widget_eta, "--")
                 manager.updateAppWidget(widgetId, fallback)
             }
@@ -94,7 +88,7 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             context: Context,
             views: RemoteViews,
             data: Map<String, String>,
-            compact: Boolean,
+            minWidth: Int,
         ) {
             val linkState = WidgetStore.get(data, "link_state").ifEmpty {
                 if (WidgetStore.flag(data, "connected", false)) "live" else "disconnected"
@@ -131,6 +125,8 @@ class BmsWidgetProvider : HomeWidgetProvider() {
                 reconnecting -> Color.parseColor("#F59E0B")
                 else -> Color.parseColor("#9CA3AF")
             }
+            val deviceName = WidgetStore.get(data, "device")
+            val title = if (deviceName.isNotEmpty()) deviceName else "PH B Pack"
 
             val bg = when (theme) {
                 "light" -> Color.parseColor("#F7FAF8")
@@ -148,7 +144,7 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             views.setTextColor(R.id.widget_title, muted)
             views.setTextColor(R.id.widget_soc, socColor)
             views.setTextColor(R.id.widget_status, statusColor)
-            views.setTextViewText(R.id.widget_title, "Ph")
+            views.setTextViewText(R.id.widget_title, title)
             views.setTextViewText(R.id.widget_soc, if (hasReading) "$soc%" else "--%")
             views.setTextViewText(R.id.widget_status, statusLabel)
             views.setViewVisibility(
@@ -173,69 +169,22 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             } else {
                 "-- V"
             }
-            val currentText = if (hasReading) {
-                "${WidgetStore.get(data, "current", "--")} A"
-            } else {
-                "-- A"
-            }
-            val showVoltage = WidgetStore.flag(data, "show_voltage")
+            val showVoltage = WidgetStore.flag(data, "show_voltage") && minWidth >= 200
             views.setViewVisibility(
                 R.id.widget_voltage_block,
                 if (showVoltage) View.VISIBLE else View.GONE,
             )
-            views.setTextColor(R.id.widget_voltage_label, muted)
             views.setTextColor(R.id.widget_voltage, fg)
             views.setTextViewText(R.id.widget_voltage, voltageText)
-            views.setTextColor(R.id.widget_eta_label, muted)
-            views.setTextColor(R.id.widget_eta, fg)
-            views.setTextViewText(
-                R.id.widget_eta,
-                if (hasReading) etaLabel(data, charging) else "--",
-            )
-            if (!compact) {
-                bindStat(
-                    views, R.id.widget_current, R.id.widget_current_label,
-                    WidgetStore.flag(data, "show_current"),
-                    "Current",
-                    currentText,
-                    fg, muted,
-                )
-                bindStat(
-                    views, R.id.widget_power, R.id.widget_power_label,
-                    WidgetStore.flag(data, "show_power"),
-                    "Power",
-                    if (hasReading) "${WidgetStore.get(data, "power", "--")} W" else "--",
-                    fg, muted,
-                )
-                bindStat(
-                    views, R.id.widget_temp, R.id.widget_temp_label,
-                    WidgetStore.flag(data, "show_temp"),
-                    "Temp",
-                    if (!hasReading) {
-                        "--"
-                    } else {
-                        val temp = WidgetStore.get(data, "temp")
-                        if (temp.isEmpty()) "--" else "$temp °C"
-                    },
-                    fg, muted,
-                )
-            }
 
-            val showUpdated = WidgetStore.flag(data, "show_updated")
+            val eta = if (hasReading) etaLabel(data, charging) else "--"
+            val showEta = eta != "--" && minWidth >= 240
             views.setViewVisibility(
-                R.id.widget_updated,
-                if (showUpdated) View.VISIBLE else View.GONE,
+                R.id.widget_eta,
+                if (showEta) View.VISIBLE else View.GONE,
             )
-            views.setTextColor(R.id.widget_updated, muted)
-            views.setTextViewText(
-                R.id.widget_updated,
-                when {
-                    reconnecting && updatedMs > 0L ->
-                        "Out of range · Last updated ${formatTime(updatedMs)}"
-                    updatedMs <= 0L -> "Last updated --"
-                    else -> "Last updated ${formatTime(updatedMs)}"
-                },
-            )
+            views.setTextColor(R.id.widget_eta, fg)
+            views.setTextViewText(R.id.widget_eta, eta)
 
             val openApp = HomeWidgetLaunchIntent.getActivity(
                 context,
@@ -251,25 +200,6 @@ class BmsWidgetProvider : HomeWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             views.setOnClickPendingIntent(R.id.widget_refresh, refresh)
-        }
-
-        private fun bindStat(
-            views: RemoteViews,
-            valueId: Int,
-            labelId: Int,
-            visible: Boolean,
-            label: String,
-            value: String,
-            fg: Int,
-            muted: Int,
-        ) {
-            val visibility = if (visible) View.VISIBLE else View.GONE
-            views.setViewVisibility(valueId, visibility)
-            views.setViewVisibility(labelId, visibility)
-            views.setTextViewText(labelId, label)
-            views.setTextViewText(valueId, value)
-            views.setTextColor(labelId, muted)
-            views.setTextColor(valueId, fg)
         }
 
         private fun etaLabel(data: Map<String, String>, charging: Boolean): String {
@@ -305,10 +235,6 @@ class BmsWidgetProvider : HomeWidgetProvider() {
                 "violet" -> Color.parseColor("#8B5CF6")
                 else -> Color.parseColor("#1F8A4C")
             }
-        }
-
-        private fun formatTime(ms: Long): String {
-            return SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(ms))
         }
     }
 }

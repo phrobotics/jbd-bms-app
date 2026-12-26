@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../app_identity.dart';
 import '../services/bms_controller.dart';
+import '../services/plan_controller.dart';
 import '../services/theme_controller.dart';
 import '../services/widget_controller.dart';
 import '../widgets/ble_reconnect_card.dart';
+import '../widgets/upgrade_pro.dart';
 import '../widgets/widget_settings_section.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -13,16 +15,22 @@ class SettingsScreen extends StatelessWidget {
     required this.themeController,
     required this.controller,
     required this.widgetController,
+    required this.planController,
   });
 
   final ThemeController themeController;
   final BmsController controller;
   final WidgetController widgetController;
+  final PlanController planController;
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Listenable.merge([themeController, controller]),
+      animation: Listenable.merge([
+        themeController,
+        controller,
+        planController,
+      ]),
       builder: (context, _) {
         return Scaffold(
           appBar: AppBar(title: const Text('Settings')),
@@ -55,6 +63,8 @@ class SettingsScreen extends StatelessWidget {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
+              const SizedBox(height: 12),
+              ProPreviewSwitch(planController: planController),
               const SizedBox(height: 12),
               Card(
                 child: Padding(

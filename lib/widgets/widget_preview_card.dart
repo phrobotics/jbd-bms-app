@@ -49,7 +49,6 @@ class WidgetPreviewCard extends StatelessWidget {
         : Colors.white;
     final muted = fg.withValues(alpha: 0.72);
     final socColor = _socColor(display.socPercent);
-    final compact = settings.layout == WidgetLayoutStyle.compact;
     final badge = _badgeLabel(
       live: display.isLive,
       reconnecting: display.isReconnecting,
@@ -63,142 +62,114 @@ class WidgetPreviewCard extends StatelessWidget {
         : display.isLive
         ? const Color(0xFF22C55E)
         : const Color(0xFF9CA3AF);
+    final title = (display.deviceName == null || display.deviceName!.isEmpty)
+        ? 'PH B Pack'
+        : display.deviceName!;
+    final eta = display.etaLabel;
+    final showEta = eta != '--';
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+      padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: fg.withValues(alpha: 0.08)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.18),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
-          ),
-        ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final showVoltage =
+              settings.showVoltage && constraints.maxWidth >= 300;
+          final showEtaNow =
+              showEta && (constraints.maxWidth >= 360 || !showVoltage);
+          return Column(
             children: [
-              Expanded(
-                child: Text(
-                  'Ph',
-                  style: TextStyle(
-                    color: muted,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.3,
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: muted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${display.socPercent}%',
+                    style: TextStyle(
+                      color: socColor,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      height: 1,
+                    ),
+                  ),
+                  if (display.charging) ...[
+                    const SizedBox(width: 4),
+                    Icon(Icons.bolt, size: 14, color: settings.accent.color),
+                  ],
+                  if (showVoltage) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      '${display.voltageV.toStringAsFixed(2)} V',
+                      style: TextStyle(
+                        color: fg,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: badgeColor.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      badge,
+                      style: TextStyle(
+                        color: badgeColor,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ),
+                  if (showEtaNow) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      eta,
+                      style: TextStyle(
+                        color: fg,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 4),
+                  Icon(Icons.refresh, size: 16, color: muted),
+                ],
               ),
-              Icon(Icons.refresh, size: 18, color: muted),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Text(
-                '${display.socPercent}%',
-                style: TextStyle(
+              const SizedBox(height: 6),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  minHeight: 3,
+                  value: display.socPercent / 100,
                   color: socColor,
-                  fontSize: compact ? 34 : 40,
-                  fontWeight: FontWeight.w700,
-                  height: 1,
-                ),
-              ),
-              const SizedBox(width: 10),
-              if (display.charging) ...[
-                Icon(Icons.bolt, size: 16, color: settings.accent.color),
-                const SizedBox(width: 4),
-              ],
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: badgeColor.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  badge,
-                  style: TextStyle(
-                    color: badgeColor,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12,
-                  ),
+                  backgroundColor: fg.withValues(alpha: 0.12),
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 10),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              minHeight: 8,
-              value: display.socPercent / 100,
-              color: socColor,
-              backgroundColor: fg.withValues(alpha: 0.12),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 16,
-            runSpacing: 6,
-            children: [
-              if (settings.showVoltage)
-                _Stat(
-                  label: 'Voltage',
-                  value: '${display.voltageV.toStringAsFixed(2)} V',
-                  color: fg,
-                  muted: muted,
-                ),
-              _Stat(
-                label: 'ETA',
-                value: display.etaLabel,
-                color: fg,
-                muted: muted,
-              ),
-              if (!compact && settings.showCurrent)
-                _Stat(
-                  label: 'Current',
-                  value: '${display.currentA.toStringAsFixed(2)} A',
-                  color: fg,
-                  muted: muted,
-                ),
-              if (!compact && settings.showPower)
-                _Stat(
-                  label: 'Power',
-                  value: '${display.powerW.toStringAsFixed(1)} W',
-                  color: fg,
-                  muted: muted,
-                ),
-              if (!compact && settings.showTemperature)
-                _Stat(
-                  label: 'Temp',
-                  value: () {
-                    final temp = display.temperatureC;
-                    return temp == null
-                        ? '--'
-                        : '${temp.toStringAsFixed(1)} °C';
-                  }(),
-                  color: fg,
-                  muted: muted,
-                ),
-            ],
-          ),
-          if (settings.showUpdated) ...[
-            const SizedBox(height: 8),
-            Text(
-              snapshot.updatedAtMs > 0
-                  ? 'Last updated ${_formatTime(snapshot.updatedAtMs)}'
-                  : 'Last updated --',
-              style: TextStyle(color: muted, fontSize: 11),
-            ),
-          ],
-        ],
+          );
+        },
       ),
     );
   }
@@ -220,46 +191,5 @@ class WidgetPreviewCard extends StatelessWidget {
     if (soc > 50) return const Color(0xFF22C55E);
     if (soc >= 20) return const Color(0xFFF59E0B);
     return const Color(0xFFEF4444);
-  }
-
-  static String _formatTime(int ms) {
-    if (ms <= 0) return '--';
-    final time = DateTime.fromMillisecondsSinceEpoch(ms);
-    final hh = time.hour.toString().padLeft(2, '0');
-    final mm = time.minute.toString().padLeft(2, '0');
-    final ss = time.second.toString().padLeft(2, '0');
-    return '$hh:$mm:$ss';
-  }
-}
-
-class _Stat extends StatelessWidget {
-  const _Stat({
-    required this.label,
-    required this.value,
-    required this.color,
-    required this.muted,
-  });
-
-  final String label;
-  final String value;
-  final Color color;
-  final Color muted;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: TextStyle(color: muted, fontSize: 10)),
-        Text(
-          value,
-          style: TextStyle(
-            color: color,
-            fontWeight: FontWeight.w700,
-            fontSize: 13,
-          ),
-        ),
-      ],
-    );
   }
 }

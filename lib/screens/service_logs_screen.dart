@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../services/bms_controller.dart';
+import '../services/plan_controller.dart';
 import '../services/theme_controller.dart';
 import '../services/widget_controller.dart';
 import '../widgets/clear_bms_password_button.dart';
 import '../widgets/diagnostic_report_card.dart';
 import '../widgets/uart_log_viewer.dart';
+import '../widgets/upgrade_pro.dart';
 import 'information_screen.dart';
 import 'parameters_screen.dart';
 
@@ -15,14 +17,31 @@ class ServiceLogsScreen extends StatelessWidget {
     required this.controller,
     required this.themeController,
     required this.widgetController,
+    required this.planController,
   });
 
   final BmsController controller;
   final ThemeController themeController;
   final WidgetController widgetController;
+  final PlanController planController;
 
   @override
   Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: planController,
+      builder: (context, _) {
+        if (planController.isFree) {
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+            children: const [UpgradeProCard()],
+          );
+        }
+        return _proLogs(context);
+      },
+    );
+  }
+
+  Widget _proLogs(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [

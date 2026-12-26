@@ -7,8 +7,10 @@ import '../models/factory_defaults.dart';
 import '../protocol/jbd_constants.dart';
 import '../protocol/jbd_password.dart';
 import '../services/bms_controller.dart';
+import '../services/plan_controller.dart';
 import '../services/theme_controller.dart';
 import '../services/widget_controller.dart';
+import '../widgets/upgrade_pro.dart';
 import '../widgets/soc_calibrate_sheet.dart';
 import '../widgets/uart_alert_banner.dart';
 import '../widgets/widget_settings_section.dart';
@@ -22,6 +24,7 @@ class ParametersScreen extends StatefulWidget {
     this.pane = ParametersPane.settings,
     this.themeController,
     this.widgetController,
+    this.planController,
     this.embedded = false,
   });
 
@@ -29,6 +32,7 @@ class ParametersScreen extends StatefulWidget {
   final ParametersPane pane;
   final ThemeController? themeController;
   final WidgetController? widgetController;
+  final PlanController? planController;
   final bool embedded;
 
   @override
@@ -44,6 +48,7 @@ class _ParametersScreenState extends State<ParametersScreen> {
       animation: Listenable.merge([
         controller,
         if (widget.themeController != null) widget.themeController!,
+        if (widget.planController != null) widget.planController!,
       ]),
       builder: (context, _) {
         final params = controller.draftParameters ?? controller.parameters;
@@ -85,6 +90,30 @@ class _ParametersScreenState extends State<ParametersScreen> {
           ),
         ),
         const SizedBox(height: 12),
+      ],
+      if (widget.planController != null) ...[
+        ProPreviewSwitch(planController: widget.planController!),
+        const SizedBox(height: 12),
+        if (widget.planController!.isPro) ...[
+          Card(
+            child: SwitchListTile(
+              key: const Key('calculate_discharging_switch'),
+              title: const Text('Calculate Discharging (Ah Test)'),
+              subtitle: Text(
+                controller.ahTest.enabled
+                    ? 'Live Discharge Ah Calculator is shown on Monitor.'
+                    : 'Off by default. Turn on to show the calculator on Monitor.',
+              ),
+              secondary: const Icon(Icons.av_timer_outlined),
+              value: controller.ahTest.enabled,
+              onChanged: (value) => controller.ahTest.setEnabled(
+                value,
+                info: controller.basicInfo,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
       ],
       if (controller.lastError != null &&
           controller.lastError != JbdPassword.usbUartFallbackPrompt)

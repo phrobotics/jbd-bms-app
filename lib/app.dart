@@ -7,6 +7,7 @@ import 'package:home_widget/home_widget.dart';
 import 'app_identity.dart';
 import 'screens/scan_screen.dart';
 import 'services/bms_controller.dart';
+import 'services/plan_controller.dart';
 import 'services/theme_controller.dart';
 import 'services/widget_controller.dart';
 import 'theme/ph_theme.dart';
@@ -18,11 +19,13 @@ class JbdBmsApp extends StatefulWidget {
     this.controller,
     this.themeController,
     this.widgetController,
+    this.planController,
   });
 
   final BmsController? controller;
   final ThemeController? themeController;
   final WidgetController? widgetController;
+  final PlanController? planController;
 
   @override
   State<JbdBmsApp> createState() => _JbdBmsAppState();
@@ -32,9 +35,11 @@ class _JbdBmsAppState extends State<JbdBmsApp> {
   late final BmsController _controller;
   late final ThemeController _themeController;
   late final WidgetController _widgetController;
+  late final PlanController _planController;
   late final bool _ownsController;
   late final bool _ownsThemeController;
   late final bool _ownsWidgetController;
+  late final bool _ownsPlanController;
   StreamSubscription<Uri?>? _widgetClickSub;
 
   @override
@@ -43,7 +48,9 @@ class _JbdBmsAppState extends State<JbdBmsApp> {
     _ownsController = widget.controller == null;
     _ownsThemeController = widget.themeController == null;
     _ownsWidgetController = widget.widgetController == null;
+    _ownsPlanController = widget.planController == null;
     _widgetController = widget.widgetController ?? WidgetController();
+    _planController = widget.planController ?? PlanController();
     _controller =
         widget.controller ?? BmsController(widgets: _widgetController);
     _controller.widgets ??= _widgetController;
@@ -64,6 +71,9 @@ class _JbdBmsAppState extends State<JbdBmsApp> {
     }
     if (_ownsWidgetController) {
       _widgetController.load();
+    }
+    if (_ownsPlanController) {
+      _planController.load();
     }
   }
 
@@ -96,13 +106,16 @@ class _JbdBmsAppState extends State<JbdBmsApp> {
     if (_ownsWidgetController) {
       _widgetController.dispose();
     }
+    if (_ownsPlanController) {
+      _planController.dispose();
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: _themeController,
+      animation: Listenable.merge([_themeController, _planController]),
       builder: (context, _) {
         return MaterialApp(
           title: AppIdentity.name,
@@ -116,6 +129,7 @@ class _JbdBmsAppState extends State<JbdBmsApp> {
             controller: _controller,
             themeController: _themeController,
             widgetController: _widgetController,
+            planController: _planController,
           ),
         );
       },

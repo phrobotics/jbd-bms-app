@@ -4,6 +4,7 @@ import '../app_identity.dart';
 import '../models/connection_mode.dart';
 import '../protocol/jbd_password.dart';
 import '../services/bms_controller.dart';
+import '../services/plan_controller.dart';
 import '../services/theme_controller.dart';
 import '../services/widget_controller.dart';
 import '../widgets/ble_reconnect_card.dart';
@@ -19,11 +20,13 @@ class DashboardScreen extends StatefulWidget {
     required this.controller,
     required this.themeController,
     required this.widgetController,
+    required this.planController,
   });
 
   final BmsController controller;
   final ThemeController themeController;
   final WidgetController widgetController;
+  final PlanController planController;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -69,7 +72,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Listenable.merge([widget.controller, widget.themeController]),
+      animation: Listenable.merge([
+        widget.controller,
+        widget.themeController,
+        widget.planController,
+      ]),
       builder: (context, _) {
         return Scaffold(
           appBar: AppBar(
@@ -139,17 +146,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               ),
                             ),
                           )
-                        : RealtimeScreen(controller: widget.controller),
+                        : RealtimeScreen(
+                            controller: widget.controller,
+                            planController: widget.planController,
+                          ),
                     ParametersScreen(
                       controller: widget.controller,
                       pane: ParametersPane.settings,
                       themeController: widget.themeController,
                       widgetController: widget.widgetController,
+                      planController: widget.planController,
                     ),
                     ServiceLogsScreen(
                       controller: widget.controller,
                       themeController: widget.themeController,
                       widgetController: widget.widgetController,
+                      planController: widget.planController,
                     ),
                   ],
                 ),

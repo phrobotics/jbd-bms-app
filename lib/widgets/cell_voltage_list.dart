@@ -1,17 +1,22 @@
 import 'package:flutter/material.dart';
 
 import '../models/basic_info.dart';
+import '../models/battery_chemistry.dart';
 import '../models/cell_voltages.dart';
+import '../theme/ph_theme.dart';
+import 'cell_battery_icon.dart';
 
 class CellVoltageList extends StatelessWidget {
   const CellVoltageList({
     super.key,
     required this.voltages,
     required this.basicInfo,
+    required this.chemistry,
   });
 
   final CellVoltages? voltages;
   final BasicInfo basicInfo;
+  final BatteryChemistry chemistry;
 
   @override
   Widget build(BuildContext context) {
@@ -38,22 +43,40 @@ class CellVoltageList extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Row(
                   children: [
-                    SizedBox(width: 56, child: Text('Cell ${i + 1}')),
+                    SizedBox(width: 36, child: Text('C${i + 1}')),
+                    CellBatteryIcon(
+                      fill: chemistry.fillForMillivolts(cells.millivolts[i]),
+                      color: cellFillColor(
+                        chemistry.fillForMillivolts(cells.millivolts[i]),
+                      ),
+                      width: 16,
+                      height: 28,
+                    ),
+                    const SizedBox(width: 8),
                     Expanded(
-                      child: LinearProgressIndicator(
-                        value: ((cells.millivolts[i] - 2500) / 1700).clamp(
-                          0,
-                          1,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(99),
+                        child: LinearProgressIndicator(
+                          value: chemistry.fillForMillivolts(
+                            cells.millivolts[i],
+                          ),
+                          minHeight: 8,
+                          color: cellFillColor(
+                            chemistry.fillForMillivolts(cells.millivolts[i]),
+                          ),
+                          backgroundColor: cellFillColor(
+                            chemistry.fillForMillivolts(cells.millivolts[i]),
+                          ).withValues(alpha: 0.16),
                         ),
-                        minHeight: 8,
                       ),
                     ),
                     const SizedBox(width: 8),
                     SizedBox(
                       width: 72,
                       child: Text(
-                        '${cells.voltageAt(i).toStringAsFixed(3)} V',
+                        '${cells.voltageAt(i).toStringAsFixed(3)}V',
                         textAlign: TextAlign.right,
+                        style: phTabular(null),
                       ),
                     ),
                     if (basicInfo.isBalancing(i))

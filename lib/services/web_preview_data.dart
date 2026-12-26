@@ -38,8 +38,8 @@ class WebPreviewData {
 
   static CellVoltages cells() {
     return CellVoltages([
-      3321,
-      3318,
+      3580,
+      3512,
       3324,
       3316,
       3320,
@@ -48,12 +48,12 @@ class WebPreviewData {
       3317,
       3325,
       3315,
-      3320,
-      3318,
-      3323,
-      3319,
-      3321,
-      3314,
+      3288,
+      3194,
+      3040,
+      2910,
+      2765,
+      2620,
     ]);
   }
 

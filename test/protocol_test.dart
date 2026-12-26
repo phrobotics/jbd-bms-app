@@ -8,6 +8,7 @@ import 'package:jbd_bms/models/cell_voltages.dart';
 import 'package:jbd_bms/models/factory_defaults.dart';
 import 'package:jbd_bms/models/mos_control.dart';
 import 'package:jbd_bms/models/parameter_reset.dart';
+import 'package:jbd_bms/models/protection_status.dart';
 import 'package:jbd_bms/protocol/jbd_checksum.dart';
 import 'package:jbd_bms/protocol/jbd_constants.dart';
 import 'package:jbd_bms/protocol/jbd_frame.dart';
@@ -18,6 +19,7 @@ import 'package:jbd_bms/protocol/jbd_password.dart';
 import 'package:jbd_bms/protocol/jbd_soc.dart';
 import 'package:jbd_bms/protocol/uart_debug_entry.dart';
 import 'package:jbd_bms/models/connection_mode.dart';
+import 'package:jbd_bms/services/discharge_ah_tracker.dart';
 import 'package:jbd_bms/services/last_bms_store.dart';
 import 'package:jbd_bms/services/widget_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -288,6 +290,71 @@ void main() {
     expect(info.manufactureDate, DateTime(2016, 3, 24));
   });
 
+  test('cell fill uses chemistry voltage windows and clamps cleanly', () {
+    expect(BatteryChemistry.lfp.fillForVolts(2.50), 0);
+    expect(BatteryChemistry.lfp.fillForVolts(3.65), 1);
+    expect(BatteryChemistry.lfp.fillForVolts(3.075), closeTo(0.5, 0.001));
+    expect(BatteryChemistry.lfp.fillForVolts(2.20), 0);
+    expect(BatteryChemistry.lfp.fillForVolts(3.80), 1);
+    expect(BatteryChemistry.nmc.fillForVolts(3.00), 0);
+    expect(BatteryChemistry.nmc.fillForVolts(4.20), 1);
+    expect(BatteryChemistry.nmc.fillForVolts(3.60), closeTo(0.5, 0.001));
+    expect(BatteryChemistry.nmc.fillForMillivolts(4102), closeTo(0.918, 0.001));
+  });
+
+  test(
+    'Ah tracker integrates discharge current and ignores charge current',
+    () async {
+      var now = DateTime(2026, 1, 1, 12);
+      final tracker = DischargeAhTracker()
+        ..clock = (() => now)
+        ..enableTicker = false;
+      final discharging = _ahInfo(currentA: -10, voltage: 53.2);
+      tracker.start(discharging);
+      now = now.add(const Duration(minutes: 6));
+      tracker.onReading(discharging);
+      expect(tracker.snapshot.dischargedAh, closeTo(1.0, 0.001));
+      expect(tracker.snapshot.capacityLabel, '1.00 Ah');
+      expect(tracker.snapshot.elapsedLabel, '00:06:00');
+
+      now = now.add(const Duration(minutes: 6));
+      tracker.onReading(_ahInfo(currentA: 8.4, voltage: 53.1));
+      expect(tracker.snapshot.dischargedAh, closeTo(2.0, 0.001));
+      now = now.add(const Duration(minutes: 6));
+      tracker.onReading(_ahInfo(currentA: 8.4, voltage: 53.1));
+      expect(tracker.snapshot.dischargedAh, closeTo(2.0, 0.001));
+
+      await tracker.pause();
+      now = now.add(const Duration(minutes: 6));
+      tracker.onReading(discharging);
+      expect(tracker.snapshot.dischargedAh, closeTo(2.0, 0.001));
+      tracker.dispose();
+    },
+  );
+
+  test(
+    'Ah tracker shows hundredths of an Ah and persists the active reading',
+    () async {
+      var now = DateTime(2026, 1, 1, 12);
+      final tracker = DischargeAhTracker()
+        ..clock = (() => now)
+        ..enableTicker = false;
+      tracker.start(_ahInfo(currentA: -2, voltage: 52.8));
+      now = now.add(const Duration(minutes: 9));
+      tracker.onReading(_ahInfo(currentA: -2, voltage: 52.4));
+      expect(tracker.snapshot.dischargedAh, closeTo(0.3, 0.001));
+      expect(tracker.snapshot.capacityLabel, '0.30 Ah');
+      await tracker.pause();
+
+      final restored = DischargeAhTracker();
+      await restored.load();
+      expect(restored.snapshot.dischargedAh, closeTo(0.3, 0.001));
+      expect(restored.snapshot.startVoltageV, closeTo(52.8, 0.001));
+      tracker.dispose();
+      restored.dispose();
+    },
+  );
+
   test('parses cell voltages and reassembles split BLE chunks', () {
     final bytes = _hex(
       'DD 04 00 1E 0F 66 0F 63 0F 63 0F 64 0F 3E 0F 63 0F 37 0F 5B 0F 65 0F 3B 0F 63 0F 63 0F 3C 0F 66 0F 3D F9 F9 77',
@@ -363,6 +430,25 @@ void main() {
     expect(frame.sublist(4, 7), [0x00, 0x14, 0x04]);
     expect(frame.last, 0x77);
   });
+}
+
+BasicInfo _ahInfo({required double currentA, required double voltage}) {
+  return BasicInfo(
+    packVoltageV: voltage,
+    currentA: currentA,
+    residualCapacityAh: 80,
+    nominalCapacityAh: 100,
+    cycles: 1,
+    manufactureDate: null,
+    balanceBits: 0,
+    protection: const ProtectionStatus(0),
+    softwareVersion: '1.0',
+    socPercent: 80,
+    chargeMosOn: true,
+    dischargeMosOn: true,
+    cellCount: 16,
+    temperaturesC: const [25],
+  );
 }
 
 Map<int, int> _sampleRegisters() {

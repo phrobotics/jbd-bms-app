@@ -6,6 +6,7 @@ import '../models/connection_mode.dart';
 import '../protocol/jbd_constants.dart';
 import '../services/bluetooth_service.dart';
 import '../services/bms_controller.dart';
+import '../services/plan_controller.dart';
 import '../services/theme_controller.dart';
 import '../services/widget_controller.dart';
 import '../widgets/ble_reconnect_card.dart';
@@ -19,11 +20,13 @@ class ScanScreen extends StatefulWidget {
     required this.controller,
     required this.themeController,
     required this.widgetController,
+    required this.planController,
   });
 
   final BmsController controller;
   final ThemeController themeController;
   final WidgetController widgetController;
+  final PlanController planController;
 
   @override
   State<ScanScreen> createState() => _ScanScreenState();
@@ -98,6 +101,7 @@ class _ScanScreenState extends State<ScanScreen> {
                         themeController: widget.themeController,
                         controller: controller,
                         widgetController: widget.widgetController,
+                        planController: widget.planController,
                       ),
                     ),
                   );
@@ -276,6 +280,7 @@ class _ScanScreenState extends State<ScanScreen> {
           controller: controller,
           themeController: widget.themeController,
           widgetController: widget.widgetController,
+          planController: widget.planController,
         ),
       ),
     );
