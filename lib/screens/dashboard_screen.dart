@@ -9,6 +9,7 @@ import '../services/theme_controller.dart';
 import '../services/widget_controller.dart';
 import '../widgets/ble_reconnect_card.dart';
 import '../widgets/connection_status_pill.dart';
+import '../widgets/pro_password_dialog.dart';
 import '../widgets/uart_alert_banner.dart';
 import 'parameters_screen.dart';
 import 'realtime_screen.dart';
@@ -170,7 +171,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           bottomNavigationBar: NavigationBar(
             selectedIndex: _index,
-            onDestinationSelected: (value) => setState(() => _index = value),
+            onDestinationSelected: (value) async {
+              if (value == 2 && widget.planController.isFree) {
+                final unlocked = await promptProUnlock(
+                  context,
+                  widget.planController,
+                );
+                if (!unlocked || !mounted) return;
+              }
+              setState(() => _index = value);
+            },
             destinations: const [
               NavigationDestination(
                 icon: Icon(Icons.monitor_heart_outlined),

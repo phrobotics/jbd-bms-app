@@ -38,6 +38,22 @@ class PermissionService {
     );
   }
 
+  Future<PermissionResult> ensureCameraPermission() async {
+    if (kIsWeb) {
+      return const PermissionResult.granted();
+    }
+
+    final status = await Permission.camera.request();
+    if (status.isGranted || status.isLimited) {
+      return const PermissionResult.granted();
+    }
+
+    return PermissionResult.denied(
+      permanentlyDenied: status.isPermanentlyDenied,
+      missing: [Permission.camera.toString()],
+    );
+  }
+
   Future<void> ensureNotificationPermission() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     final status = await Permission.notification.status;

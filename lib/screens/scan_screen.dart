@@ -9,9 +9,11 @@ import '../services/bms_controller.dart';
 import '../services/plan_controller.dart';
 import '../services/theme_controller.dart';
 import '../services/widget_controller.dart';
+import '../widgets/ble_device_card.dart';
 import '../widgets/ble_reconnect_card.dart';
 import '../widgets/connection_mode_switcher.dart';
 import 'dashboard_screen.dart';
+import 'qr_scan_screen.dart';
 import 'settings_screen.dart';
 
 class ScanScreen extends StatefulWidget {
@@ -86,6 +88,13 @@ class _ScanScreenState extends State<ScanScreen> {
           appBar: AppBar(
             title: const Text(AppIdentity.name),
             actions: [
+              if (!usbMode)
+                IconButton(
+                  key: const Key('scan_qr_appbar'),
+                  tooltip: 'Scan QR',
+                  onPressed: controller.connecting ? null : _openScanQr,
+                  icon: const Icon(Icons.qr_code_scanner),
+                ),
               if (controller.scanning)
                 IconButton(
                   tooltip: 'Stop scan',
@@ -112,6 +121,16 @@ class _ScanScreenState extends State<ScanScreen> {
           ),
           body: Column(
             children: [
+              if (!usbMode && controller.scannedQr != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: _ScannedBmsCard(
+                    controller: controller,
+                    onConnect: () => controller.connectScannedQr(),
+                    onDisconnect: controller.userDisconnect,
+                    onRetry: controller.retryScannedQr,
+                  ),
+                ),
               Flexible(
                 fit: FlexFit.loose,
                 child: SingleChildScrollView(
@@ -139,6 +158,17 @@ class _ScanScreenState extends State<ScanScreen> {
                                     : 'Scan for a JBD / Xiaoxiang Bluetooth module, then connect.'),
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
+                          if (!usbMode) ...[
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              key: const Key('scan_qr_button'),
+                              onPressed: controller.connecting
+                                  ? null
+                                  : _openScanQr,
+                              icon: const Icon(Icons.qr_code_scanner),
+                              label: const Text('Scan QR'),
+                            ),
+                          ],
                           const SizedBox(height: 14),
                           BleReconnectControls(
                             controller: controller,
@@ -207,7 +237,8 @@ class _ScanScreenState extends State<ScanScreen> {
                       )
                     : _BleDeviceList(
                         controller: controller,
-                        onConnect: (device) => _connectBle(context, device),
+                        onConnect: (device) => controller.connect(device),
+                        onDisconnect: controller.userDisconnect,
                       ),
               ),
             ],
@@ -248,14 +279,26 @@ class _ScanScreenState extends State<ScanScreen> {
     );
   }
 
-  Future<void> _startWebPreview(BuildContext context, BmsLinkMode mode) async {
-    await controller.startWebPreview(mode);
-    if (!context.mounted) return;
-    await _openDashboardIfConnected(context);
+  Future<void> _openScanQr() async {
+    final permission = await controller.permissions.ensureCameraPermission();
+    if (!permission.granted) {
+      controller.reportError(
+        permission.permanentlyDenied
+            ? 'Camera permission is permanently denied. Open system settings to scan a BMS QR code.'
+            : 'Camera permission is required to scan a BMS QR code.',
+      );
+      return;
+    }
+    if (!mounted) return;
+    final raw = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(builder: (_) => const QrScanScreen()),
+    );
+    if (!mounted || raw == null || raw.trim().isEmpty) return;
+    await controller.applyScannedQr(raw);
   }
 
-  Future<void> _connectBle(BuildContext context, JbdScanDevice device) async {
-    await controller.connect(device);
+  Future<void> _startWebPreview(BuildContext context, BmsLinkMode mode) async {
+    await controller.startWebPreview(mode);
     if (!context.mounted) return;
     await _openDashboardIfConnected(context);
   }
@@ -293,22 +336,84 @@ class _ScanScreenState extends State<ScanScreen> {
   }
 }
 
-class _BleDeviceList extends StatelessWidget {
-  const _BleDeviceList({required this.controller, required this.onConnect});
+class _ScannedBmsCard extends StatelessWidget {
+  const _ScannedBmsCard({
+    required this.controller,
+    required this.onConnect,
+    required this.onDisconnect,
+    required this.onRetry,
+  });
 
   final BmsController controller;
-  final ValueChanged<JbdScanDevice> onConnect;
+  final VoidCallback onConnect;
+  final Future<void> Function() onDisconnect;
+  final Future<void> Function() onRetry;
 
   @override
   Widget build(BuildContext context) {
-    if (controller.devices.isEmpty) {
+    final qr = controller.scannedQr!;
+    final match = controller.matchedScannedDevice;
+    final id = match?.id ?? qr.mac ?? qr.displayId;
+    final linkState = controller.bleCardStateFor(id);
+    final inRange = controller.scannedQrInRange;
+    final searching = controller.qrSearching || controller.scanning;
+    final showRetry =
+        !inRange && !searching && linkState == BleCardLinkState.disconnected;
+
+    return BleDeviceCard(
+      key: const Key('scanned_bms_card'),
+      title: match?.name ?? qr.displayLabel,
+      subtitle: qr.displayId,
+      linkState: searching && !inRange
+          ? BleCardLinkState.disconnected
+          : linkState,
+      outOfRangeMessage: showRetry
+          ? 'Device not in range — Tap Retry'
+          : (searching && !inRange ? 'Looking for scanned BMS...' : null),
+      onConnect: inRange ? onConnect : null,
+      onDisconnect: () {
+        onDisconnect();
+      },
+      onRetry: showRetry
+          ? () {
+              onRetry();
+            }
+          : null,
+      connectKey: const Key('scanned_bms_connect'),
+      disconnectKey: const Key('scanned_bms_disconnect'),
+    );
+  }
+}
+
+class _BleDeviceList extends StatelessWidget {
+  const _BleDeviceList({
+    required this.controller,
+    required this.onConnect,
+    required this.onDisconnect,
+  });
+
+  final BmsController controller;
+  final ValueChanged<JbdScanDevice> onConnect;
+  final Future<void> Function() onDisconnect;
+
+  @override
+  Widget build(BuildContext context) {
+    final scanned = controller.scannedQr;
+    final devices = controller.devices.where((device) {
+      if (scanned == null) return true;
+      return !scanned.matches(id: device.id, deviceName: device.name);
+    }).toList();
+
+    if (devices.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Text(
             controller.scanning
                 ? 'Looking for nearby Bluetooth devices...'
-                : 'No devices yet. Tap Scan and allow Bluetooth and location.',
+                : (scanned != null
+                      ? 'Nearby BMS modules will appear here after the scan.'
+                      : 'No devices yet. Tap Scan, Scan QR, and allow Bluetooth and location.'),
             textAlign: TextAlign.center,
           ),
         ),
@@ -317,32 +422,23 @@ class _BleDeviceList extends StatelessWidget {
 
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-      itemCount: controller.devices.length,
+      itemCount: devices.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
-        final device = controller.devices[index];
-        return Card(
-          child: ListTile(
-            leading: Icon(
-              device.likelyBms ? Icons.battery_charging_full : Icons.bluetooth,
-              color: device.likelyBms
-                  ? Theme.of(context).colorScheme.primary
-                  : null,
-            ),
-            title: Text(device.name),
-            subtitle: Text(
+        final device = devices[index];
+        return BleDeviceCard(
+          title: device.name,
+          subtitle:
               '${device.id}  •  ${device.rssi} dBm'
               '${device.likelyBms ? '  •  likely BMS' : ''}',
-            ),
-            trailing: controller.connecting
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.chevron_right),
-            onTap: controller.connecting ? null : () => onConnect(device),
-          ),
+          likelyBms: device.likelyBms,
+          linkState: controller.bleCardStateFor(device.id),
+          onConnect: controller.connecting ? null : () => onConnect(device),
+          onDisconnect: () {
+            onDisconnect();
+          },
+          connectKey: Key('ble_connect_${device.id}'),
+          disconnectKey: Key('ble_disconnect_${device.id}'),
         );
       },
     );

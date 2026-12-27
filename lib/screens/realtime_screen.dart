@@ -56,7 +56,7 @@ class RealtimeScreen extends StatelessWidget {
               const SizedBox(height: 12),
               _TempsAndAlertsCard(info: info, alerts: alerts),
             ] else
-              const UpgradeProCard(),
+              UpgradeProCard(planController: planController),
           ],
         );
       },

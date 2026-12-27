@@ -66,110 +66,138 @@ class WidgetPreviewCard extends StatelessWidget {
         ? 'PH B Pack'
         : display.deviceName!;
     final eta = display.etaLabel;
-    final showEta = eta != '--';
+    final showEta =
+        settings.layout == WidgetLayoutStyle.detailed && eta != '--';
+    final updated = display.updatedAtMs > 0
+        ? TimeOfDay.fromDateTime(
+            DateTime.fromMillisecondsSinceEpoch(display.updatedAtMs),
+          ).format(context)
+        : null;
+    final metrics = <String>[
+      if (settings.layout == WidgetLayoutStyle.detailed && settings.showCurrent)
+        '${display.currentA.toStringAsFixed(2)} A',
+      if (settings.layout == WidgetLayoutStyle.detailed && settings.showPower)
+        '${display.powerW.toStringAsFixed(1)} W',
+      if (settings.layout == WidgetLayoutStyle.detailed &&
+          settings.showTemperature &&
+          display.temperatureC != null)
+        '${display.temperatureC!.toStringAsFixed(1)} °C',
+    ];
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: fg.withValues(alpha: 0.08)),
       ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final showVoltage =
-              settings.showVoltage && constraints.maxWidth >= 300;
-          final showEtaNow =
-              showEta && (constraints.maxWidth >= 360 || !showVoltage);
-          return Column(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: muted,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: muted,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
                   ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '${display.socPercent}%',
-                    style: TextStyle(
-                      color: socColor,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      height: 1,
-                    ),
-                  ),
-                  if (display.charging) ...[
-                    const SizedBox(width: 4),
-                    Icon(Icons.bolt, size: 14, color: settings.accent.color),
-                  ],
-                  if (showVoltage) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      '${display.voltageV.toStringAsFixed(2)} V',
-                      style: TextStyle(
-                        color: fg,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: badgeColor.withValues(alpha: 0.18),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      badge,
-                      style: TextStyle(
-                        color: badgeColor,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 10,
-                      ),
-                    ),
-                  ),
-                  if (showEtaNow) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      eta,
-                      style: TextStyle(
-                        color: fg,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(width: 4),
-                  Icon(Icons.refresh, size: 16, color: muted),
-                ],
+                ),
               ),
-              const SizedBox(height: 6),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: LinearProgressIndicator(
-                  minHeight: 3,
-                  value: display.socPercent / 100,
-                  color: socColor,
-                  backgroundColor: fg.withValues(alpha: 0.12),
+              Icon(Icons.refresh, size: 18, color: muted),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                '${display.socPercent}%',
+                style: TextStyle(
+                  color: settings.accent.color,
+                  fontSize: 28,
+                  fontWeight: FontWeight.w800,
+                  height: 1,
+                ),
+              ),
+              if (display.charging) ...[
+                const SizedBox(width: 6),
+                Icon(Icons.bolt, size: 16, color: settings.accent.color),
+              ],
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  display.charging ? '⚡ $badge' : badge,
+                  style: TextStyle(
+                    color: badgeColor,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                  ),
                 ),
               ),
             ],
-          );
-        },
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              minHeight: 10,
+              value: display.socPercent / 100,
+              color: socColor,
+              backgroundColor: fg.withValues(alpha: 0.12),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              if (settings.showVoltage)
+                Text(
+                  '${display.voltageV.toStringAsFixed(2)} V',
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              const Spacer(),
+              if (settings.showUpdated && updated != null)
+                Text(
+                  'Updated $updated',
+                  style: TextStyle(color: muted, fontSize: 11),
+                ),
+              if (showEta) ...[
+                const SizedBox(width: 8),
+                Text(
+                  eta,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (metrics.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              metrics.join('  •  '),
+              style: TextStyle(color: muted, fontSize: 11),
+            ),
+          ],
+        ],
       ),
     );
   }

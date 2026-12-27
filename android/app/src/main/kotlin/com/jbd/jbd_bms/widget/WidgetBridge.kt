@@ -28,6 +28,7 @@ object WidgetBridge {
                         WidgetStore.save(activity, payload)
                     }
                     BmsWidgetProvider.updateAll(activity)
+                    BmsLiveSyncService.refreshNotification(activity)
                     result.success(null)
                 }
                 "pinWidget" -> result.success(pinWidget(activity))
@@ -64,6 +65,7 @@ object WidgetBridge {
         }
         val context = activity ?: appContext ?: return
         BmsWidgetProvider.updateAll(context)
+        BmsLiveSyncService.refreshNotification(context)
         if (reason == "refreshRequested") {
             val launch = Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

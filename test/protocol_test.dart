@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jbd_bms/models/basic_info.dart';
 import 'package:jbd_bms/models/battery_chemistry.dart';
+import 'package:jbd_bms/models/bms_qr_code.dart';
 import 'package:jbd_bms/models/bms_parameters.dart';
 import 'package:jbd_bms/models/cell_voltages.dart';
 import 'package:jbd_bms/models/factory_defaults.dart';
@@ -20,6 +21,7 @@ import 'package:jbd_bms/protocol/jbd_soc.dart';
 import 'package:jbd_bms/protocol/uart_debug_entry.dart';
 import 'package:jbd_bms/models/connection_mode.dart';
 import 'package:jbd_bms/services/discharge_ah_tracker.dart';
+import 'package:jbd_bms/services/pro_access_config.dart';
 import 'package:jbd_bms/services/last_bms_store.dart';
 import 'package:jbd_bms/services/widget_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -355,6 +357,13 @@ void main() {
     },
   );
 
+  test('temporary Pro passwords accept only the test values', () {
+    expect(ProAccessConfig.accepts('123456'), isTrue);
+    expect(ProAccessConfig.accepts('0000'), isTrue);
+    expect(ProAccessConfig.accepts('000000'), isFalse);
+    expect(ProAccessConfig.accepts('wrong'), isFalse);
+  });
+
   test('parses cell voltages and reassembles split BLE chunks', () {
     final bytes = _hex(
       'DD 04 00 1E 0F 66 0F 63 0F 63 0F 64 0F 3E 0F 63 0F 37 0F 5B 0F 65 0F 3B 0F 63 0F 63 0F 3C 0F 66 0F 3D F9 F9 77',
@@ -429,6 +438,33 @@ void main() {
     expect(frame[3], 0x03);
     expect(frame.sublist(4, 7), [0x00, 0x14, 0x04]);
     expect(frame.last, 0x77);
+  });
+
+  test('QR parser extracts MAC, serial, and key-value BMS identifiers', () {
+    expect(BmsQrCode.parse('A4:C1:38:12:34:56').mac, 'A4:C1:38:12:34:56');
+    expect(BmsQrCode.parse('A4-C1-38-12-34-56').displayId, 'A4:C1:38:12:34:56');
+    expect(BmsQrCode.parse('A4C138123456').mac, 'A4:C1:38:12:34:56');
+    expect(
+      BmsQrCode.parse('MAC:A4-C1-38-12-34-56 SN:SP16S001').serial,
+      'SP16S001',
+    );
+    expect(
+      BmsQrCode.parse('{"mac":"A4C138123456","name":"JBD-SP16"}').name,
+      'JBD-SP16',
+    );
+    expect(BmsQrCode.parse('SP16S-7788').serial, 'SP16S-7788');
+    expect(
+      BmsQrCode.parse(
+        'A4:C1:38:12:34:56',
+      ).matches(id: 'A4:C1:38:12:34:56', deviceName: 'JBD-SP16'),
+      isTrue,
+    );
+    expect(
+      BmsQrCode.parse(
+        'SP16S-7788',
+      ).matches(id: '11:22:33:44:55:66', deviceName: 'JBD-SP16S-7788'),
+      isTrue,
+    );
   });
 }
 

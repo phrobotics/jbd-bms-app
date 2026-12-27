@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jbd_bms/app.dart';
 import 'package:jbd_bms/models/basic_info.dart';
+import 'package:jbd_bms/models/bms_qr_code.dart';
 import 'package:jbd_bms/models/bms_parameters.dart';
 import 'package:jbd_bms/models/cell_voltages.dart';
 import 'package:jbd_bms/models/protection_status.dart';
@@ -30,10 +31,28 @@ void main() {
     expect(find.text('PH B Pack'), findsOneWidget);
     expect(find.textContaining('9600 bps'), findsOneWidget);
     expect(find.text('Scan'), findsOneWidget);
+    expect(find.text('Scan QR'), findsOneWidget);
     expect(find.text('Auto-Reconnect'), findsOneWidget);
     expect(find.text('Bluetooth (BLE)'), findsOneWidget);
     expect(find.text('USB (OTG)'), findsOneWidget);
     expect(find.text('Clear BMS Password'), findsNothing);
+    expect(find.text('Unlock Pro'), findsNothing);
+  });
+
+  testWidgets('scanned BMS stays visible with retry when it is not in range', (
+    WidgetTester tester,
+  ) async {
+    final controller = BmsController()
+      ..scannedQr = BmsQrCode.parse('MAC:A4-C1-38-12-34-56');
+    await tester.pumpWidget(JbdBmsApp(controller: controller));
+    await tester.pump();
+
+    expect(find.byKey(const Key('scanned_bms_card')), findsOneWidget);
+    expect(find.text('A4:C1:38:12:34:56'), findsWidgets);
+    expect(find.text('Disconnected'), findsWidgets);
+    expect(find.text('Device not in range — Tap Retry'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('Unlock Pro'), findsNothing);
   });
 
   testWidgets('settings dark mode switch is saved for the next launch', (
@@ -350,20 +369,35 @@ void main() {
     await tester.tap(upgradeButton);
     await tester.pumpAndSettle();
     expect(find.text('PH B Pack Pro'), findsOneWidget);
-    expect(
-      find.text(
-        'Payment is not connected yet. This sheet is a placeholder for the real checkout flow.',
-      ),
-      findsOneWidget,
-    );
-    await tester.ensureVisible(find.text('Close'));
+    await tester.tap(find.byKey(const Key('pro_plan_card')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Close'));
+    expect(find.text('Unlock Pro'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('pro_password_field')),
+      'wrong',
+    );
+    await tester.tap(find.byKey(const Key('pro_password_unlock')));
+    await tester.pumpAndSettle();
+    expect(find.text('Invalid password. Please try again.'), findsOneWidget);
+    expect(planController.isPro, isFalse);
+    await tester.enterText(
+      find.byKey(const Key('pro_password_field')),
+      '123456',
+    );
+    await tester.tap(find.byKey(const Key('pro_password_unlock')));
+    await tester.pumpAndSettle();
+    expect(planController.isPro, isTrue);
+    expect(find.text('CHG'), findsOneWidget);
+
+    await planController.setProPreview(false);
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Service & Logs'));
     await tester.pumpAndSettle();
-    expect(find.text(upgradeProMessage), findsOneWidget);
+    expect(find.text('Unlock Pro'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Monitor'), findsOneWidget);
     expect(find.text('TX/RX Hex Log'), findsNothing);
     expect(find.text('BMS Password'), findsNothing);
 
@@ -372,7 +406,12 @@ void main() {
     expect(find.text('Pro Plan Preview (Test)'), findsOneWidget);
     await tester.tap(find.byKey(const Key('pro_plan_preview_switch')));
     await tester.pumpAndSettle();
+    expect(find.text('Unlock Pro'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('pro_password_field')), '0000');
+    await tester.tap(find.byKey(const Key('pro_password_unlock')));
+    await tester.pumpAndSettle();
     expect(planController.isPro, isTrue);
+    expect(find.text('Lock Pro'), findsOneWidget);
 
     await tester.tap(find.text('Monitor'));
     await tester.pumpAndSettle();

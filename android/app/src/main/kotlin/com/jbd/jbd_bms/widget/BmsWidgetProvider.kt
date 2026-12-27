@@ -11,6 +11,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.jbd.jbd_bms.MainActivity
 import com.jbd.jbd_bms.R
 import es.antonborri.home_widget.HomeWidgetLaunchIntent
@@ -64,16 +67,15 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             widgetId: Int,
         ) {
             val data = WidgetStore.read(context)
-            val options = manager.getAppWidgetOptions(widgetId)
-            val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320)
+            val layoutRes = layoutId(data)
             try {
-                val views = RemoteViews(context.packageName, R.layout.widget_bms_compact)
-                bind(context, views, data, minWidth)
+                val views = RemoteViews(context.packageName, layoutRes)
+                bind(context, views, data)
                 manager.updateAppWidget(widgetId, views)
             } catch (_: Exception) {
                 val fallback = RemoteViews(
                     context.packageName,
-                    R.layout.widget_bms_compact,
+                    layoutRes,
                 )
                 fallback.setTextViewText(R.id.widget_title, "PH B Pack")
                 fallback.setTextViewText(R.id.widget_soc, "--%")
@@ -84,11 +86,18 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             }
         }
 
+        private fun layoutId(data: Map<String, String>): Int {
+            return if (WidgetStore.get(data, "layout", "detailed") == "compact") {
+                R.layout.widget_bms_compact
+            } else {
+                R.layout.widget_bms_detailed
+            }
+        }
+
         private fun bind(
             context: Context,
             views: RemoteViews,
             data: Map<String, String>,
-            minWidth: Int,
         ) {
             val linkState = WidgetStore.get(data, "link_state").ifEmpty {
                 if (WidgetStore.flag(data, "connected", false)) "live" else "disconnected"
@@ -106,15 +115,10 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             val light = theme == "light"
             val fg = if (light) Color.parseColor("#122018") else Color.WHITE
             val muted = if (light) Color.parseColor("#5B6B62") else Color.parseColor("#C5D0C8")
-            val socColor = when {
-                soc > 50 -> Color.parseColor("#22C55E")
-                soc >= 20 -> Color.parseColor("#F59E0B")
-                else -> Color.parseColor("#EF4444")
-            }
             val statusLabel = when {
                 reconnecting -> "Reconnecting"
                 !live -> "Disconnected"
-                charging -> "Charging"
+                charging -> "⚡ Charging"
                 discharging -> "Discharging"
                 else -> "Idle"
             }
@@ -142,7 +146,7 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             views.setInt(R.id.widget_bg, "setImageAlpha", bgAlpha)
             views.setInt(R.id.widget_refresh, "setColorFilter", muted)
             views.setTextColor(R.id.widget_title, muted)
-            views.setTextColor(R.id.widget_soc, socColor)
+            views.setTextColor(R.id.widget_soc, accent)
             views.setTextColor(R.id.widget_status, statusColor)
             views.setTextViewText(R.id.widget_title, title)
             views.setTextViewText(R.id.widget_soc, if (hasReading) "$soc%" else "--%")
@@ -169,7 +173,7 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             } else {
                 "-- V"
             }
-            val showVoltage = WidgetStore.flag(data, "show_voltage") && minWidth >= 200
+            val showVoltage = WidgetStore.flag(data, "show_voltage")
             views.setViewVisibility(
                 R.id.widget_voltage_block,
                 if (showVoltage) View.VISIBLE else View.GONE,
@@ -177,14 +181,36 @@ class BmsWidgetProvider : HomeWidgetProvider() {
             views.setTextColor(R.id.widget_voltage, fg)
             views.setTextViewText(R.id.widget_voltage, voltageText)
 
+            val showUpdated = WidgetStore.flag(data, "show_updated")
+            val updatedLabel = if (showUpdated && hasReading) {
+                "Updated ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(updatedMs))}"
+            } else {
+                ""
+            }
+            views.setViewVisibility(
+                R.id.widget_updated,
+                if (updatedLabel.isNotEmpty()) View.VISIBLE else View.GONE,
+            )
+            views.setTextColor(R.id.widget_updated, muted)
+            views.setTextViewText(R.id.widget_updated, updatedLabel)
+
+            val detailed = WidgetStore.get(data, "layout", "detailed") != "compact"
             val eta = if (hasReading) etaLabel(data, charging) else "--"
-            val showEta = eta != "--" && minWidth >= 240
+            val showEta = detailed && eta != "--"
             views.setViewVisibility(
                 R.id.widget_eta,
                 if (showEta) View.VISIBLE else View.GONE,
             )
             views.setTextColor(R.id.widget_eta, fg)
             views.setTextViewText(R.id.widget_eta, eta)
+
+            val metrics = if (detailed && hasReading) metricsLabel(data) else ""
+            views.setViewVisibility(
+                R.id.widget_metrics,
+                if (metrics.isNotEmpty()) View.VISIBLE else View.GONE,
+            )
+            views.setTextColor(R.id.widget_metrics, muted)
+            views.setTextViewText(R.id.widget_metrics, metrics)
 
             val openApp = HomeWidgetLaunchIntent.getActivity(
                 context,
@@ -200,6 +226,21 @@ class BmsWidgetProvider : HomeWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             views.setOnClickPendingIntent(R.id.widget_refresh, refresh)
+        }
+
+        private fun metricsLabel(data: Map<String, String>): String {
+            val parts = mutableListOf<String>()
+            if (WidgetStore.flag(data, "show_current")) {
+                parts.add("${WidgetStore.get(data, "current", "--")} A")
+            }
+            if (WidgetStore.flag(data, "show_power")) {
+                parts.add("${WidgetStore.get(data, "power", "--")} W")
+            }
+            if (WidgetStore.flag(data, "show_temp")) {
+                val temp = WidgetStore.get(data, "temp")
+                if (temp.isNotEmpty()) parts.add("$temp °C")
+            }
+            return parts.joinToString("  •  ")
         }
 
         private fun etaLabel(data: Map<String, String>, charging: Boolean): String {

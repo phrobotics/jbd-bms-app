@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/basic_info.dart';
 import '../models/battery_chemistry.dart';
 import '../models/bms_parameters.dart';
+import '../models/bms_qr_code.dart';
 import '../models/cell_voltages.dart';
 import '../models/connection_mode.dart';
 import '../models/diagnostic_report.dart';
@@ -96,6 +97,9 @@ class BmsController extends ChangeNotifier {
   String? rememberedDeviceId;
   String? rememberedDeviceName;
   BmsLinkMode rememberedMode = BmsLinkMode.ble;
+  BmsQrCode? scannedQr;
+  bool qrSearching = false;
+  String? connectingDeviceId;
 
   /// UI hook used to pause a write and collect the BMS password after auto-try fails.
   Future<String?> Function()? passwordPrompt;
@@ -152,6 +156,54 @@ class BmsController extends ChangeNotifier {
       rememberedMode == BmsLinkMode.ble &&
       rememberedDeviceId != null &&
       rememberedDeviceId!.isNotEmpty;
+
+  JbdScanDevice? get matchedScannedDevice {
+    final qr = scannedQr;
+    if (qr == null) return null;
+    for (final device in devices) {
+      if (qr.matches(id: device.id, deviceName: device.name)) {
+        return device;
+      }
+    }
+    return null;
+  }
+
+  bool get scannedQrInRange {
+    final qr = scannedQr;
+    if (qr == null) return false;
+    if (matchedScannedDevice != null) return true;
+    if (isConnected &&
+        macAddress != null &&
+        qr.matches(id: macAddress!, deviceName: deviceName ?? '')) {
+      return true;
+    }
+    return false;
+  }
+
+  BleCardLinkState bleCardStateFor(String? id) {
+    final connectingThis =
+        (connecting || reconnecting) &&
+        (id == null ||
+            BmsQrCode.idsMatch(connectingDeviceId, id) ||
+            BmsQrCode.idsMatch(macAddress, id) ||
+            BmsQrCode.idsMatch(rememberedDeviceId, id) ||
+            (scannedQr != null &&
+                scannedQr!.matches(
+                  id: id,
+                  deviceName: deviceName ?? rememberedDeviceName ?? '',
+                )));
+    if (connectingThis) return BleCardLinkState.connecting;
+    if (isConnected &&
+        connectionMode == BmsLinkMode.ble &&
+        (id == null ||
+            BmsQrCode.idsMatch(macAddress, id) ||
+            BmsQrCode.idsMatch(rememberedDeviceId, id) ||
+            (scannedQr != null &&
+                scannedQr!.matches(id: id, deviceName: deviceName ?? '')))) {
+      return BleCardLinkState.connected;
+    }
+    return BleCardLinkState.disconnected;
+  }
 
   int get cellCount {
     final configured = parameters?.cellCount ?? 0;
@@ -324,6 +376,7 @@ class BmsController extends ChangeNotifier {
   Future<bool> startScan() async {
     if (kIsWeb) {
       scanning = false;
+      qrSearching = false;
       statusMessage =
           'Web preview cannot scan Bluetooth. Tap Preview Connected BLE.';
       notifyListeners();
@@ -355,23 +408,119 @@ class BmsController extends ChangeNotifier {
     Future<void>.delayed(const Duration(seconds: 12), () {
       if (scanning) {
         scanning = false;
-        statusMessage = devices.isEmpty
-            ? 'No Bluetooth devices found'
-            : 'Scan complete';
+        qrSearching = false;
+        if (scannedQr != null && !scannedQrInRange) {
+          statusMessage = 'Device not in range — Tap Retry';
+        } else {
+          statusMessage = devices.isEmpty
+              ? 'No Bluetooth devices found'
+              : 'Scan complete';
+        }
         notifyListeners();
       }
     });
     return true;
   }
 
+  void reportError(String message) {
+    lastError = message;
+    notifyListeners();
+  }
+
+  Future<void> applyScannedQr(String raw) async {
+    scannedQr = BmsQrCode.parse(raw);
+    lastError = null;
+    if (!scannedQr!.hasIdentifier) {
+      lastError =
+          'This QR code does not contain a BMS address, MAC, or serial number.';
+      notifyListeners();
+      return;
+    }
+    statusMessage = 'Scanned BMS ${scannedQr!.displayId}';
+    notifyListeners();
+    await retryScannedQr();
+  }
+
+  Future<void> retryScannedQr() async {
+    if (scannedQr == null) return;
+    qrSearching = true;
+    lastError = null;
+    statusMessage = 'Looking for scanned BMS ${scannedQr!.displayId}...';
+    notifyListeners();
+    if (connectionMode != BmsLinkMode.ble) {
+      await setConnectionMode(BmsLinkMode.ble);
+    }
+    final started = await startScan();
+    if (!started) {
+      qrSearching = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> connectScannedQr() async {
+    final match = matchedScannedDevice;
+    if (match != null) {
+      await connect(match);
+      return;
+    }
+    final mac = scannedQr?.mac;
+    if (mac != null && mac.isNotEmpty) {
+      await connectBleId(mac, name: scannedQr?.displayLabel);
+      return;
+    }
+    lastError = 'Device not in range — Tap Retry';
+    statusMessage = lastError;
+    notifyListeners();
+  }
+
+  Future<void> connectBleId(String id, {String? name}) async {
+    if (kIsWeb) {
+      await startWebPreview(BmsLinkMode.ble);
+      return;
+    }
+    reconnectPaused = false;
+    _cancelReconnect();
+    connecting = true;
+    connectingDeviceId = id;
+    lastError = null;
+    connectionMode = BmsLinkMode.ble;
+    statusMessage = 'Connecting to ${name ?? id}...';
+    notifyListeners();
+
+    try {
+      await stopScan();
+      await usb.disconnect();
+      final found = await bluetooth.findById(id);
+      if (found == null) {
+        throw JbdTimeoutException('Device not in range — Tap Retry');
+      }
+      await _openBleSession(
+        device: found.device,
+        name: name ?? found.name,
+        id: found.id,
+      );
+    } catch (error) {
+      lastError = error.toString();
+      statusMessage = 'Connection failed';
+      reconnecting = false;
+      await bluetooth.disconnect();
+    } finally {
+      connecting = false;
+      connectingDeviceId = null;
+      notifyListeners();
+    }
+  }
+
   Future<void> stopScan() async {
     if (kIsWeb) {
       scanning = false;
+      qrSearching = false;
       notifyListeners();
       return;
     }
     await bluetooth.stopScan();
     scanning = false;
+    qrSearching = false;
     notifyListeners();
   }
 
@@ -425,6 +574,7 @@ class BmsController extends ChangeNotifier {
     reconnectPaused = false;
     _cancelReconnect();
     connecting = true;
+    connectingDeviceId = scanDevice.id;
     lastError = null;
     connectionMode = BmsLinkMode.ble;
     statusMessage = 'Connecting to ${scanDevice.name}...';
@@ -445,6 +595,7 @@ class BmsController extends ChangeNotifier {
       await bluetooth.disconnect();
     } finally {
       connecting = false;
+      connectingDeviceId = null;
       notifyListeners();
     }
   }
@@ -619,6 +770,7 @@ class BmsController extends ChangeNotifier {
     final name = rememberedDeviceName ?? id;
     _reconnectInFlight = true;
     connecting = true;
+    connectingDeviceId = id;
     statusMessage = 'Out of range — Reconnecting...';
     notifyListeners();
 
@@ -650,6 +802,7 @@ class BmsController extends ChangeNotifier {
       _scheduleReconnect();
     } finally {
       connecting = false;
+      connectingDeviceId = null;
       _reconnectInFlight = false;
       notifyListeners();
     }

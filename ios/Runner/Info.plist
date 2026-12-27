@@ -12,6 +12,8 @@
 	<string>Bluetooth is required to connect to the JBD BMS and exchange UART V4 frames.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>Bluetooth is required to connect to the JBD BMS and exchange UART V4 frames.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Camera is required to scan a BMS QR code and read its Bluetooth address or serial number.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Location is required to scan for nearby JBD BMS Bluetooth devices.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

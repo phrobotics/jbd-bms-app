@@ -113,14 +113,30 @@ class JbdBluetoothService implements JbdTransport {
   Future<JbdScanDevice?> findById(
     String id, {
     Duration timeout = const Duration(seconds: 5),
+  }) {
+    final needle = id.toLowerCase();
+    final compact = id.replaceAll(RegExp(r'[^0-9A-Fa-f]'), '').toLowerCase();
+    return findMatch((device) {
+      final deviceId = device.id.toLowerCase();
+      if (deviceId == needle) return true;
+      final deviceCompact = device.id
+          .replaceAll(RegExp(r'[^0-9A-Fa-f]'), '')
+          .toLowerCase();
+      return compact.length == 12 && deviceCompact == compact;
+    }, timeout: timeout);
+  }
+
+  Future<JbdScanDevice?> findMatch(
+    bool Function(JbdScanDevice device) predicate, {
+    Duration timeout = const Duration(seconds: 8),
   }) async {
     JbdScanDevice? found;
-    final needle = id.toLowerCase();
     await FlutterBluePlus.startScan(timeout: timeout);
     final sub = FlutterBluePlus.scanResults.listen((results) {
       for (final result in results) {
-        if (result.device.remoteId.str.toLowerCase() == needle) {
-          found = _mapScanResult(result);
+        final mapped = _mapScanResult(result);
+        if (predicate(mapped)) {
+          found = mapped;
         }
       }
     });

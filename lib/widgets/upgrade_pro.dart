@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/plan_controller.dart';
 import '../theme/ph_colors.dart';
+import 'pro_password_dialog.dart';
 
 const upgradeProMessage = 'Upgrade to Pro to unlock Cell Voltages & Ah Test';
 
@@ -13,26 +14,49 @@ class ProPreviewSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
-      child: SwitchListTile(
-        key: const Key('pro_plan_preview_switch'),
-        title: const Text('Pro Plan Preview (Test)'),
-        subtitle: Text(
-          planController.isPro
-              ? 'Pro tools are unlocked for local testing.'
-              : 'Free Customer View is on. Turn this on to preview Pro.',
-        ),
-        secondary: Icon(
-          planController.isPro ? Icons.workspace_premium : Icons.lock_outline,
-        ),
-        value: planController.isPro,
-        onChanged: planController.setProPreview,
+      child: Column(
+        children: [
+          SwitchListTile(
+            key: const Key('pro_plan_preview_switch'),
+            title: const Text('Pro Plan Preview (Test)'),
+            subtitle: Text(
+              planController.isPro
+                  ? 'Pro tools are unlocked for local testing.'
+                  : 'Free Customer View is on. Turn this on to preview Pro.',
+            ),
+            secondary: Icon(
+              planController.isPro
+                  ? Icons.workspace_premium
+                  : Icons.lock_outline,
+            ),
+            value: planController.isPro,
+            onChanged: (enabled) async {
+              if (enabled) {
+                await promptProUnlock(context, planController);
+                return;
+              }
+              await planController.setProPreview(false);
+            },
+          ),
+          if (planController.isPro)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                key: const Key('lock_pro_button'),
+                onPressed: () => planController.setProPreview(false),
+                child: const Text('Lock Pro'),
+              ),
+            ),
+        ],
       ),
     );
   }
 }
 
 class UpgradeProCard extends StatelessWidget {
-  const UpgradeProCard({super.key});
+  const UpgradeProCard({super.key, required this.planController});
+
+  final PlanController planController;
 
   @override
   Widget build(BuildContext context) {
@@ -64,7 +88,7 @@ class UpgradeProCard extends StatelessWidget {
             const SizedBox(height: 12),
             FilledButton(
               key: const Key('upgrade_to_pro_button'),
-              onPressed: () => showUpgradeProSheet(context),
+              onPressed: () => showUpgradeProSheet(context, planController),
               child: const Text('Upgrade to Pro'),
             ),
           ],
@@ -74,12 +98,15 @@ class UpgradeProCard extends StatelessWidget {
   }
 }
 
-Future<void> showUpgradeProSheet(BuildContext context) {
-  return showModalBottomSheet<void>(
+Future<void> showUpgradeProSheet(
+  BuildContext context,
+  PlanController planController,
+) async {
+  final openPassword = await showModalBottomSheet<bool>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (context) {
+    builder: (sheetContext) {
       return SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
@@ -89,12 +116,12 @@ Future<void> showUpgradeProSheet(BuildContext context) {
             children: [
               Text(
                 'PH B Pack Pro',
-                style: Theme.of(context).textTheme.titleLarge,
+                style: Theme.of(sheetContext).textTheme.titleLarge,
               ),
               const SizedBox(height: 6),
               Text(
-                'Payment is not connected yet. This sheet is a placeholder for the real checkout flow.',
-                style: Theme.of(context).textTheme.bodyMedium,
+                'Payment is not connected yet. Tap Pro Plan to unlock testing with the temporary password.',
+                style: Theme.of(sheetContext).textTheme.bodyMedium,
               ),
               const SizedBox(height: 16),
               const _PlanRow(
@@ -102,17 +129,19 @@ Future<void> showUpgradeProSheet(BuildContext context) {
                 detail: 'Status, SOC, pack voltage, current, and power.',
               ),
               const SizedBox(height: 10),
-              const _PlanRow(
-                title: 'Pro',
+              _PlanRow(
+                key: const Key('pro_plan_card'),
+                title: 'Pro Plan',
                 detail:
                     'Cell voltages, MOSFET controls, Ah Test, and Service / UART logs.',
                 accent: PhColors.emerald,
+                onTap: () => Navigator.pop(sheetContext, true),
               ),
               const SizedBox(height: 18),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
-                  onPressed: () => Navigator.pop(context),
+                  onPressed: () => Navigator.pop(sheetContext, false),
                   child: const Text('Close'),
                 ),
               ),
@@ -122,18 +151,28 @@ Future<void> showUpgradeProSheet(BuildContext context) {
       );
     },
   );
+  if (openPassword == true && context.mounted) {
+    await promptProUnlock(context, planController);
+  }
 }
 
 class _PlanRow extends StatelessWidget {
-  const _PlanRow({required this.title, required this.detail, this.accent});
+  const _PlanRow({
+    super.key,
+    required this.title,
+    required this.detail,
+    this.accent,
+    this.onTap,
+  });
 
   final String title;
   final String detail;
   final Color? accent;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final row = Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -149,6 +188,15 @@ class _PlanRow extends StatelessWidget {
           const SizedBox(height: 4),
           Text(detail, style: Theme.of(context).textTheme.bodySmall),
         ],
+      ),
+    );
+    if (onTap == null) return row;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: row,
       ),
     );
   }

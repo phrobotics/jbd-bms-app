@@ -11,6 +11,8 @@ extension BmsLinkModeLabel on BmsLinkMode {
   }
 }
 
+enum BleCardLinkState { disconnected, connecting, connected }
+
 enum BmsLinkStatus {
   disconnected,
   connectedBle,

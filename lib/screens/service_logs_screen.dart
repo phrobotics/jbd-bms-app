@@ -33,7 +33,7 @@ class ServiceLogsScreen extends StatelessWidget {
         if (planController.isFree) {
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-            children: const [UpgradeProCard()],
+            children: [UpgradeProCard(planController: planController)],
           );
         }
         return _proLogs(context);
